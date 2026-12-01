@@ -7,6 +7,10 @@
 ;; A test that needs a repository makes a scratch one and removes it
 ;; again.  There the robot is a fake that records what it is sent and
 ;; answers when the test tells it to: no test runs Copilot.
+;;
+;; Such a test runs in a frame on a terminal that Emacs opens for it;
+;; see `syringe-test-terminal'.  A batch Emacs has no terminal, and
+;; without one it cannot make a child frame.
 
 ;;; Code:
 
@@ -190,6 +194,26 @@ of `syringe-engine-send' without the directory.")
 (defvar syringe-test-asked nil
   "The questions that the fake `y-or-n-p' was asked, newest first.")
 
+(defvar syringe-test-terminal nil
+  "The frame that the tests with a repository run in, or nil before the first.")
+
+(defun syringe-test-terminal ()
+  "Return a frame of 120 columns and 40 lines on a terminal of its own.
+The first call makes it: Emacs opens a pseudo terminal, which nobody
+looks at, and puts a frame on it."
+  (unless (frame-live-p syringe-test-terminal)
+    (let ((process (make-process :name "syringe-test-terminal"
+                                 :command '("cat")
+                                 :connection-type 'pty
+                                 :noquery t)))
+      (set-process-window-size process 40 120)
+      (setq syringe-test-terminal
+            ;; With the type xterm, Emacs hangs here; a vt100 it only
+            ;; writes to.
+            (make-frame `((tty . ,(process-tty-name process))
+                          (tty-type . "vt100"))))))
+  syringe-test-terminal)
+
 (defun syringe-test-git (&rest args)
   "Run git with ARGS in the scratch repository and return its output."
   (let ((default-directory syringe-test-root))
@@ -255,6 +279,7 @@ line 40 of it, adds a line to notes.txt and deletes src/gone.rs."
 
 (defun syringe-test-call-with-repository (function)
   "Call FUNCTION in a scratch repository, with a fake robot.
+It runs in the frame of `syringe-test-terminal'.
 Git sees no configuration but that of the repository, and every
 question of `y-or-n-p' is answered with `syringe-test-yes'."
   (let* ((syringe-test-root
@@ -289,9 +314,10 @@ question of `y-or-n-p' is answered with `syringe-test-yes'."
                  (push question syringe-test-asked)
                  syringe-test-yes)))
       (unwind-protect
-          (save-window-excursion
-            (syringe-test-make-repository)
-            (funcall function))
+          (with-selected-frame (syringe-test-terminal)
+            (save-window-excursion
+              (syringe-test-make-repository)
+              (funcall function)))
         (syringe-test-clean-up)))))
 
 (defmacro syringe-test-with-repository (&rest body)
