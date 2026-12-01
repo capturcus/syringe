@@ -275,6 +275,10 @@ line 40 of it, adds a line to notes.txt and deletes src/gone.rs."
                                           syringe-test-root)))
         (set-buffer-modified-p nil)
         (kill-buffer))))
+  (when (frame-live-p syringe--popup)
+    (delete-frame syringe--popup))
+  (setq syringe--popup nil
+        syringe--followed nil)
   (delete-directory syringe-test-root t))
 
 (defun syringe-test-call-with-repository (function)
@@ -489,8 +493,9 @@ With FAILED non-nil the robot fails instead, and TEXT says why."
 
 (defun syringe-test-in-code (file line)
   "Show FILE of the scratch repository in the code window; go to its LINE."
-  (select-window (syringe--show (find-file-noselect (syringe-test-path file))
-                                'code))
+  (let ((win (syringe--code-window)))
+    (set-window-buffer win (find-file-noselect (syringe-test-path file)))
+    (select-window win))
   (goto-char (syringe--line-start (1- line))))
 
 (defun syringe-test-main ()
@@ -499,7 +504,7 @@ With FAILED non-nil the robot fails instead, and TEXT says why."
 
 (defun syringe-test-dot (line)
   "Put a dot on LINE of src/main.rs and return its conversation.
-The conversation is open afterwards, as the command leaves it."
+The cursor is in the popup afterwards, as the command leaves it."
   (syringe-test-in-code "src/main.rs" line)
   (syringe-toggle-dot)
   (car syringe--conversations))
@@ -509,6 +514,12 @@ The conversation is open afterwards, as the command leaves it."
   (with-current-buffer buffer
     (mapcar (lambda (dot) (line-number-at-pos (overlay-start dot) t))
             (syringe--dots))))
+
+(defun syringe-test-popup ()
+  "Return the conversation that the popup shows, or nil if it is closed."
+  (and (syringe--popup-open-p)
+       (buffer-local-value 'syringe--conversation
+                           (window-buffer (frame-root-window syringe--popup)))))
 
 (defun syringe-test-say (text)
   "Type TEXT in the conversation that the current buffer shows and send it."
@@ -732,33 +743,51 @@ diff --git a/two.txt b/two.txt
     (syringe-test-in-code "notes.txt" 1)
     (should-error (syringe-open-conversation) :type 'user-error)))
 
+(ert-deftest syringe-test-open-and-close ()
+  "The command that goes to a conversation also leaves it."
+  (syringe-test-with-repository
+    (syringe-test-start)
+    (let ((conversation (syringe-test-dot 30)))
+      (dotimes (_ 2)
+        (should (syringe--in-popup-p))
+        (should (eq syringe--conversation conversation))
+        (syringe-open-conversation)
+        (should-not (syringe--popup-open-p))
+        (should (eq (current-buffer) (syringe-test-main)))
+        (should (= (line-number-at-pos) 30))
+        ;; Being back on the line of the dot does not open the popup.
+        (run-hooks 'post-command-hook)
+        (should-not (syringe--popup-open-p))
+        (syringe-open-conversation)))))
+
 (ert-deftest syringe-test-follow ()
-  "The conversation window shows the conversation of the line point is on."
+  "The popup shows the conversation of the line point is on."
   (syringe-test-with-repository
     (syringe-test-start)
     (let ((first (syringe-test-dot 5))
           (second (syringe-test-dot 50)))
-      ;; The line between the two has no dot and changes nothing.
+      ;; On the line between the two, which has no dot, the popup closes.
       (pcase-dolist (`(,line . ,conversation)
-                     `((5 . ,first) (50 . ,second) (20 . ,second)))
+                     `((5 . ,first) (50 . ,second) (20 . nil) (50 . ,second)))
         (syringe-test-in-code "src/main.rs" line)
         (run-hooks 'post-command-hook)
-        (should (eq (window-buffer (syringe--window 'chat))
-                    (syringe-conversation-buffer conversation)))
+        (should (eq (syringe-test-popup) conversation))
         ;; The cursor stays in the code.
-        (should (eq (syringe--window-role (selected-window)) 'code))))))
+        (should (eq (syringe--window-role (selected-window)) 'code)))
+      ;; So it does in a buffer that has no dots at all.
+      (syringe-test-in-code "notes.txt" 1)
+      (run-hooks 'post-command-hook)
+      (should-not (syringe-test-popup)))))
 
 (ert-deftest syringe-test-follow-selected-window ()
-  "Going to a window whose point is on a dot shows that conversation."
+  "Going to a window whose point is on a dot opens that conversation."
   (syringe-test-with-repository
     (syringe-test-start)
     (let ((in-code (syringe-test-dot 30))
           (in-diff (progn
                      (syringe-test-in-diff "-fn function_40")
                      (syringe-toggle-dot)
-                     (car syringe--conversations)))
-          (shown (lambda ()
-                   (window-buffer (syringe--window 'chat)))))
+                     (car syringe--conversations))))
       ;; Point stays on its dot in both windows and only the selected
       ;; window changes, as it does with windmove.
       (pcase-dolist (`(,role . ,conversation)
@@ -767,14 +796,77 @@ diff --git a/two.txt b/two.txt
         (select-window (syringe--window role))
         (run-hooks 'post-command-hook)
         (ert-info ((format "In the %s window" role))
-          (should (eq (funcall shown)
-                      (syringe-conversation-buffer conversation)))))
-      ;; A command that leaves point where it is leaves the conversation
-      ;; window alone, whatever it shows.
-      (set-window-buffer (syringe--window 'chat)
-                         (syringe-conversation-buffer in-code))
+          (should (eq (syringe-test-popup) conversation))))
+      ;; A command that leaves point where it is leaves the popup alone:
+      ;; once closed, it stays closed.
+      (syringe--popup-hide)
       (run-hooks 'post-command-hook)
-      (should (eq (funcall shown) (syringe-conversation-buffer in-code))))))
+      (should-not (syringe-test-popup)))))
+
+(ert-deftest syringe-test-popup-place ()
+  "The popup opens beside the window the cursor is in, not over it."
+  (syringe-test-with-repository
+    (syringe-test-start)
+    ;; Line 10 has a dot in the code and one in the diff.
+    (syringe-test-dot 10)
+    (syringe-test-in-diff "CHANGED ten")
+    (let ((columns (frame-total-cols))
+          (left (lambda () (frame-parameter syringe--popup 'left)))
+          (right (lambda () (+ (frame-parameter syringe--popup 'left)
+                               (frame-width syringe--popup)))))
+      (dolist (role '(code diff))
+        (select-window (syringe--window role))
+        (run-hooks 'post-command-hook)
+        (ert-info ((format "In the %s window" role))
+          (should (syringe-test-popup))
+          ;; The diff is on the left and the code on the right.
+          (if (eq role 'diff)
+              (should (> (funcall left) (nth 2 (window-edges))))
+            (should (< (funcall right) (nth 0 (window-edges)))))))
+      ;; A window as wide as the frame has no room beside it.  The
+      ;; popup then has its full width and covers the right of the window.
+      (delete-other-windows)
+      (syringe-test-in-diff "CHANGED ten")
+      (run-hooks 'post-command-hook)
+      (should (= (frame-width syringe--popup)
+                 (round (* syringe-popup-width columns))))
+      ;; The last column is for the border.
+      (should (= (funcall right) (1- columns))))))
+
+(ert-deftest syringe-test-popup-height ()
+  "The popup is as high as its conversation, up to a part of the frame."
+  (syringe-test-with-repository
+    (syringe-test-start)
+    (syringe-test-dot 30)
+    (let ((lines (frame-total-lines (frame-parent syringe--popup)))
+          (type (lambda (text)
+                  (goto-char (point-max))
+                  (insert text)
+                  (run-hooks 'post-command-hook)))
+          (height (lambda () (frame-height syringe--popup))))
+      ;; A new conversation is its header line and its prompt.
+      (should (= (funcall height) 2))
+      ;; What is typed counts, and a line that is wrapped counts as
+      ;; often as it is wrapped: this one takes three lines.
+      (funcall type "one\ntwo")
+      (should (= (funcall height) 3))
+      (funcall type (make-string (* 2 (frame-width syringe--popup)) ?x))
+      (should (= (funcall height) 5))
+      ;; The popup stays half way down the frame.
+      (should (= (frame-parameter syringe--popup 'top) (/ (- lines 5) 2)))
+      (delete-region syringe--input-start (point-max))
+      (run-hooks 'post-command-hook)
+      (should (= (funcall height) 2))
+      ;; A message counts too, also one that arrives.
+      (syringe-test-say "why?")
+      (should (= (funcall height) 3))
+      (syringe-test-answer "one\ntwo\nthree")
+      (should (= (funcall height) 6))
+      ;; A conversation that is too long for the frame stops growing.
+      (syringe-test-say "more?")
+      (syringe-test-answer (string-join (make-list (* 2 lines) "more") "\n"))
+      (should (= (funcall height)
+                 (- (round (* syringe-popup-max-height lines)) 2))))))
 
 ;;;; Dots that follow their lines
 
@@ -1384,10 +1476,14 @@ code: it was deleted or rewritten.")))
     (should (equal (button-label (button-at (point))) "src/main.rs:10"))
     (syringe-previous-link)
     (should (equal (button-label (button-at (point))) "notes.txt:2"))
+    ;; A link leads out of the popup, which then closes.
+    (should (syringe--in-popup-p))
     (push-button)
     (should (file-equal-p buffer-file-name (syringe-test-path "notes.txt")))
     (should (= (line-number-at-pos) 2))
-    (should (eq (syringe--window-role (selected-window)) 'code))))
+    (should (eq (syringe--window-role (selected-window)) 'code))
+    (run-hooks 'post-command-hook)
+    (should-not (syringe--popup-open-p))))
 
 (ert-deftest syringe-test-closed-while-thinking ()
   "A review that is closed while the robot thinks opens with a failure."
@@ -1566,12 +1662,11 @@ while :; do sleep 1; done
                           ("src/main.rs:5" "what is five?"))))
           (dolist (part parts)
             (should (string-search part line)))))
-      ;; The choice was the unread one: point is on its dot, its
-      ;; conversation is shown, and it is read now.
+      ;; The choice was the unread one: point is on its dot, the popup
+      ;; shows its conversation, and it is read now.
       (should (eq (current-buffer) (syringe-test-main)))
       (should (= (line-number-at-pos) 35))
-      (should (eq (window-buffer (syringe--window 'chat))
-                  (syringe-conversation-buffer unread)))
+      (should (eq (syringe-test-popup) unread))
       (should (eq (syringe-conversation-state unread) 'read)))))
 
 (ert-deftest syringe-test-list-from-diff ()
@@ -1614,11 +1709,15 @@ while :; do sleep 1; done
       (let ((offered (syringe-test-choose 0 #'syringe-list-dots)))
         (should (string-search "lost" (car offered))))
       ;; Without a dot to go to, the list goes to the conversation.
+      (should (syringe--in-popup-p))
       (should (eq syringe--conversation conversation))
-      ;; There the command that removes a dot removes the conversation.
+      ;; There the command that removes a dot removes the conversation,
+      ;; and the popup goes with it.
       (syringe-toggle-dot)
       (should (= (length syringe-test-asked) 1))
-      (should-not syringe--conversations))))
+      (should-not syringe--conversations)
+      (should-not (syringe--popup-open-p))
+      (should-not (syringe--in-popup-p)))))
 
 (provide 'syringe-test)
 ;;; syringe-test.el ends here

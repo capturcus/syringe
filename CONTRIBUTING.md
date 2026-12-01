@@ -24,7 +24,7 @@ The subject of a commit starts with the part that it changes.  For
 
     diff      the diff buffer and the commands that start a review
     dots      the dots, the conversations behind them, finding a line again
-    chat      the conversation buffer
+    chat      the conversation buffer and the popup that shows it
     robot     what the robot is told and what is done with its answers
     engine    the three functions that run the robot
     reviews   saving reviews and opening them again

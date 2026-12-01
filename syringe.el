@@ -1,4 +1,4 @@
-;;; syringe.el --- Review code in three windows: diff, live code, conversation  -*- lexical-binding: t; -*-
+;;; syringe.el --- Review a diff next to the live code, with a robot in a popup  -*- lexical-binding: t; -*-
 
 ;; Version: 0.1
 ;; Package-Requires: ((emacs "31.1"))
@@ -6,19 +6,22 @@
 ;;; Commentary:
 
 ;; Syringe helps you understand a change by reading it yourself.
-;; A review uses three windows:
+;; A review uses two windows and a popup:
 ;;
 ;;   diff          what changed, under the messages of its commits; RET
 ;;                 goes to that place in the live code
 ;;   live code     the real files, to read around in and to edit
-;;   conversation  a chat with the robot about one line
+;;   conversation  a chat with the robot about one line, in a popup
+;;                 that floats over the windows
 ;;
 ;; A dot in the left margin marks a line that has a conversation.  A
 ;; line that is both in the diff and in the live code has a dot in both
 ;; places, and the two dots share one conversation.  When point comes
-;; to a line with a dot, the conversation window shows that
-;; conversation.  The color of a dot tells the state of its
-;; conversation:
+;; to a line with a dot, the popup opens with that conversation, beside
+;; the window you are in and as high as the conversation, and when
+;; point leaves the line it closes.  The cursor stays in the code;
+;; `syringe-open-conversation' takes it into the popup and back.  The
+;; color of a dot tells the state of its conversation:
 ;;
 ;;   blue    nothing new
 ;;   orange  the robot is thinking
@@ -41,7 +44,8 @@
 ;; cursor onto it and press RET to go to that line in the live code.
 ;;
 ;; The windows are recognized by what they show, not by where they are:
-;; resize them, move buffers between them, close and reopen them.
+;; resize them, move buffers between them, close and reopen them.  The
+;; popup is a child frame, which a terminal can show since Emacs 31.
 ;;
 ;; Commands.  None of them is bound to a key; bind them in your init file.
 ;;
@@ -50,7 +54,8 @@
 ;;                              or with no revision of what is not staged
 ;;   syringe-toggle-dot         put a dot on this line and open its
 ;;                              conversation, or remove the dot that is there
-;;   syringe-open-conversation  jump to the closest dot, open its conversation
+;;   syringe-open-conversation  jump to the closest dot and go into its
+;;                              conversation, or leave the conversation
 ;;   syringe-next-dot           jump to the next dot
 ;;   syringe-previous-dot       jump to the previous dot
 ;;   syringe-list-dots          choose a dot from a list and jump to it
@@ -74,7 +79,7 @@
 (require 'subr-x)
 
 (defgroup syringe nil
-  "Review code in three windows: diff, live code, conversation."
+  "Review a diff next to the live code, with a robot in a popup."
   :group 'tools)
 
 (defcustom syringe-diff-visit-selects-code t
@@ -243,13 +248,8 @@ Each is (CONVERSATION . TEXT).")
 (defvar-local syringe--margin-added nil
   "Non-nil when this buffer's left margin has a column added for dots.")
 
-(defvar-local syringe--followed-line nil
-  "Start of the line point was on when `syringe--follow' last looked.")
-
-(defvar-local syringe--followed-visit nil
-  "The use time of the selected window when `syringe--follow' last looked.
-A window gets a new use time whenever it is selected, so this tells
-a new visit to the window from the one before.")
+(defvar syringe--followed nil
+  "Where point was when `syringe--follow' last looked; see `syringe--place'.")
 
 (defun syringe--dots ()
   "Return the dots of the current buffer, from top to bottom."
@@ -274,13 +274,10 @@ a new visit to the window from the one before.")
 (defun syringe--sync ()
   "Adapt the current buffer to whether it has dots.
 While it has dots, the left margin gets one more column to draw them
-in, and the conversation window follows point (see `syringe--follow').
-Other packages draw in the left margin too, so the column is added to
-the width they asked for, and given back when the last dot goes."
+in.  Other packages draw in the left margin too, so the column is
+added to the width they asked for, and given back when the last dot
+goes."
   (let ((want (and (syringe--dots) t)))
-    (if want
-        (add-hook 'post-command-hook #'syringe--follow nil t)
-      (remove-hook 'post-command-hook #'syringe--follow t))
     (unless (eq want syringe--margin-added)
       (setq left-margin-width (max 0 (+ left-margin-width (if want 1 -1)))
             syringe--margin-added want)
@@ -288,7 +285,7 @@ the width they asked for, and given back when the last dot goes."
         (set-window-margins win left-margin-width
                             (cdr (window-margins win)))))))
 
-;; Changing the major mode resets the margin and the hook; set them again.
+;; Changing the major mode resets the margin; set it again.
 (add-hook 'after-change-major-mode-hook #'syringe--sync 90)
 
 (defun syringe--make-dot (conversation buffer position)
@@ -680,28 +677,34 @@ conversation, it still knows."
           (setq closest dot
                 distance lines))))))
 
+(defun syringe--place ()
+  "Return where point is: its buffer, its line and the visit to its window.
+The line is told by where it starts.  The visit is the use time of
+the selected window: a window gets a new one whenever it is selected,
+which tells a new visit to the window from the one before."
+  (list (current-buffer) (pos-bol) (window-use-time)))
+
 (defun syringe--follow ()
-  "Make the conversation window show the conversation of point's line.
-This runs after every command in a buffer that has dots.  It acts
-only when point has come to a line, that line has a dot, and a
-conversation window is open.  Point comes to a line by moving there,
-or by its window being selected while it is on the line."
-  (let ((line (pos-bol))
-        (visit (window-use-time)))
-    (unless (and (eql line syringe--followed-line)
-                 (eql visit syringe--followed-visit))
-      (setq syringe--followed-line line
-            syringe--followed-visit visit)
-      ;; An error here would make Emacs drop this function from the hook.
-      (with-demoted-errors "Syringe: %S"
-        (when-let* ((conversation (syringe--conversation-at-line))
-                    (win (syringe--window 'chat)))
-          (let ((buffer (syringe--chat-buffer conversation)))
-            (unless (eq buffer (window-buffer win))
-              (set-window-buffer win buffer)
-              (set-window-point win (with-current-buffer buffer
-                                      (point-max))))
-            (syringe--mark-read conversation)))))))
+  "Open the popup with the conversation of point's line, or close it.
+This runs after every command.  It acts only when point has come to
+a line: by moving there, or by its window being selected while it is
+on the line.  If the line has a dot, the popup opens beside the
+window and the cursor stays where it is; on any other line the popup
+closes.  Nothing happens while the cursor is in the popup or in the
+minibuffer."
+  (unless (or (syringe--in-popup-p) (minibufferp))
+    (let ((place (syringe--place)))
+      (unless (equal place syringe--followed)
+        (setq syringe--followed place)
+        ;; An error here would make Emacs drop this function from the hook.
+        (with-demoted-errors "Syringe: %S"
+          (let ((conversation (syringe--conversation-at-line)))
+            (if (not conversation)
+                (syringe--popup-hide)
+              (syringe--popup-show conversation)
+              (syringe--mark-read conversation))))))))
+
+(add-hook 'post-command-hook #'syringe--follow)
 
 (defun syringe--remember-diff-line (conversation)
   "Remember the line of the diff at point as the line of CONVERSATION.
@@ -766,8 +769,8 @@ in the diff and in the live code, it gets a dot in both places, with
 the same conversation.
 
 Removing a dot removes its twin and their conversation; this asks
-first when the conversation has messages.  In a conversation window,
-remove that conversation: that is how to get rid of one whose line
+first when the conversation has messages.  In the popup, remove the
+conversation that it shows: that is how to get rid of one whose line
 is lost and has no dot."
   (interactive)
   (let ((conversation (if (derived-mode-p 'syringe-chat-mode)
@@ -795,11 +798,20 @@ is lost and has no dot."
     (goto-char (overlay-start (or dot (user-error "No dot above this line"))))))
 
 (defun syringe-open-conversation ()
-  "Jump to the dot closest to the current line and open its conversation."
+  "Go to the conversation of the dot closest to the current line, or leave it.
+Jump to that dot and put the cursor in the popup that shows its
+conversation.  With the cursor in the popup, close the popup: the
+cursor goes back to where it came from."
   (interactive)
-  (let ((dot (or (syringe--closest-dot) (user-error "No dots in this buffer"))))
-    (goto-char (overlay-start dot))
-    (syringe--open-chat (overlay-get dot 'syringe-conversation))))
+  (if (syringe--in-popup-p)
+      (progn
+        (syringe--popup-hide)
+        ;; Coming back to a line with a dot must not open the popup again.
+        (setq syringe--followed (syringe--place)))
+    (let ((dot (or (syringe--closest-dot)
+                   (user-error "No dots in this buffer"))))
+      (goto-char (overlay-start dot))
+      (syringe--open-chat (overlay-get dot 'syringe-conversation)))))
 
 (defun syringe--choose (prompt things label)
   "Let the user choose one of THINGS in the minibuffer; return it.
@@ -848,7 +860,7 @@ and your first message."
            60 nil nil t)))
 
 (defun syringe--goto-conversation (conversation)
-  "Go to the dot of CONVERSATION and show the conversation next to it.
+  "Go to the dot of CONVERSATION, with the conversation in the popup.
 From the diff, go to its dot in the diff; from anywhere else, to its
 dot in the live code.  If it has only one dot, go to that one.  If
 it has none, because its line is lost, go to the conversation."
@@ -865,22 +877,21 @@ it has none, because its line is lost, go to the conversation."
                     (syringe-conversation-code-dot conversation)))
          (dot (if (eq (syringe--window-role (selected-window)) 'diff)
                   (or diff-dot code-dot)
-                (or code-dot diff-dot)))
-         (buffer (syringe--chat-buffer conversation)))
-    (cond ((null dot))
+                (or code-dot diff-dot))))
+    (cond ((null dot)
+           (syringe--open-chat conversation))
           ((eq dot code-dot)
-           (select-window (syringe--show (overlay-buffer dot) 'code)))
+           (let ((win (syringe--code-window)))
+             (set-window-buffer win (overlay-buffer dot))
+             (select-window win)))
           (t
            (when-let* ((win (syringe--window 'diff)))
              (select-window win))
            (switch-to-buffer (overlay-buffer dot))))
     (when dot
-      (goto-char (overlay-start dot)))
-    (let ((win (syringe--show buffer 'chat)))
-      (set-window-point win (with-current-buffer buffer (point-max)))
-      (unless dot
-        (select-window win)))
-    (syringe--mark-read conversation)))
+      (goto-char (overlay-start dot))
+      (syringe--popup-show conversation)
+      (syringe--mark-read conversation))))
 
 (defun syringe-list-dots ()
   "Choose a dot from a list of all the dots and jump to it.
@@ -910,60 +921,206 @@ message; type to narrow the list."
 ;; is.  So you can resize the windows, move buffers between them and
 ;; close them; a window that is needed and missing is made again.
 
+(defun syringe--main-frame ()
+  "Return the frame with the diff and the code.
+That is the selected frame, or its parent while the cursor is in the
+popup."
+  (if (syringe--in-popup-p)
+      (frame-parent)
+    (selected-frame)))
+
 (defun syringe--window-role (window)
-  "Return what WINDOW shows: `diff', `chat', `code', or nil.
-`code' is any ordinary window that shows neither the diff nor a
-conversation."
-  (let ((buffer (window-buffer window)))
-    (cond ((equal (buffer-name buffer) syringe--diff-buffer) 'diff)
-          ((eq (buffer-local-value 'major-mode buffer) 'syringe-chat-mode)
-           'chat)
-          ((or (window-dedicated-p window)
-               (window-parameter window 'window-side))
-           nil)
-          (t 'code))))
+  "Return what WINDOW shows: `diff', `code', or nil.
+`code' is any ordinary window that does not show the diff."
+  (cond ((equal (buffer-name (window-buffer window)) syringe--diff-buffer)
+         'diff)
+        ((or (window-dedicated-p window)
+             (window-parameter window 'window-side))
+         nil)
+        (t 'code)))
 
 (defun syringe--window (role)
-  "Return the window of the selected frame that shows ROLE, or nil.
+  "Return the window of the main frame that shows ROLE, or nil.
 Of several such windows, return the most recently used one."
   (car (sort (seq-filter (lambda (window)
                            (eq (syringe--window-role window) role))
-                         (window-list nil 'no-minibuffer))
+                         (window-list (syringe--main-frame) 'no-minibuffer))
              (lambda (a b) (> (window-use-time a) (window-use-time b))))))
 
-(defun syringe--make-window (role)
-  "Create and return a window for ROLE, which is `code' or `chat'.
-The code goes to the right of the diff and the conversation below
-the code.  Without a diff window, the selected window is split."
-  (let ((diff (syringe--window 'diff))
-        (code (syringe--window 'code))
-        (chat (syringe--window 'chat)))
-    (pcase role
-      ('code (if chat
-                 (split-window chat nil 'above)
-               (split-window diff nil 'right)))
-      ('chat (if code
-                 (split-window code nil 'below)
-               (split-window diff nil 'right))))))
-
-(defun syringe--show (buffer role)
-  "Show BUFFER in the window for ROLE, creating that window if needed.
-Return the window."
-  (let ((win (or (syringe--window role) (syringe--make-window role))))
-    (set-window-buffer win buffer)
-    win))
+(defun syringe--code-window ()
+  "Return the window that shows live code, making one if there is none.
+A new one goes to the right of the diff.  Without a diff window, the
+selected window of the main frame is split."
+  (or (syringe--window 'code)
+      (split-window (or (syringe--window 'diff)
+                        (frame-selected-window (syringe--main-frame)))
+                    nil 'right)))
 
 (defun syringe--show-code (buffer position select)
   "Show POSITION of BUFFER in the code window.
 The line is marked until the next key press, to make it easy to find.
 With SELECT non-nil, go to that window too."
-  (let ((win (syringe--show buffer 'code)))
+  (let ((win (syringe--code-window)))
+    (set-window-buffer win buffer)
     (with-selected-window win
       (goto-char position)
       (recenter)
       (pulse-momentary-highlight-one-line (point)))
     (when select
       (select-window win))))
+
+;;;; The popup
+
+;; A conversation is shown in a popup: a frame that floats over the
+;; windows, a child of the frame they are in.  There is one popup.  It
+;; is made when it is first needed, and closing it hides it.
+
+(defcustom syringe-popup-width 0.55
+  "How wide the popup of a conversation is, as a part of its frame's width."
+  :type 'float)
+
+(defcustom syringe-popup-max-height 0.9
+  "How high the popup of a conversation gets, as a part of its frame's height.
+The popup is as high as its conversation, up to this.  Its border
+is part of the height."
+  :type 'float)
+
+(defvar syringe--popup nil
+  "The frame that shows a conversation over the windows, or nil.")
+
+(defun syringe--in-popup-p ()
+  "Return non-nil if the cursor is in the popup."
+  (and syringe--popup (eq (selected-frame) syringe--popup)))
+
+(defun syringe--popup-open-p ()
+  "Return non-nil if the popup is on the screen."
+  (and (frame-live-p syringe--popup)
+       ;; For a frame that is an icon, this is `icon'.
+       (eq (frame-visible-p syringe--popup) t)))
+
+(defun syringe--popup-buffer ()
+  "Return the buffer that the popup shows, or nil if there is no popup."
+  (and (frame-live-p syringe--popup)
+       ;; The root window is no live window once another program has
+       ;; split it.
+       (window-live-p (frame-root-window syringe--popup))
+       (window-buffer (frame-root-window syringe--popup))))
+
+(defun syringe--popup-fit ()
+  "Make the popup as high as its conversation and put it half way down.
+The conversation is counted in lines as the popup shows them, so a
+long line that is wrapped counts as often as it is wrapped.  A
+conversation that needs more than `syringe-popup-max-height' gets
+that much, and shows its end.  So does whatever else is shown in the
+popup for a while, such as the list of Helm."
+  (let* ((frame (frame-parent syringe--popup))
+         (lines (frame-total-lines frame))
+         ;; A terminal draws the border of the popup around it, in the
+         ;; line above and the line below.
+         (most (- (round (* syringe-popup-max-height lines)) 2))
+         (buffer (syringe--popup-buffer))
+         (window (frame-root-window syringe--popup))
+         (needed (and buffer
+                      (with-current-buffer buffer
+                        (and (derived-mode-p 'syringe-chat-mode)
+                             ;; One more for the header line.
+                             (1+ (count-screen-lines nil nil nil window))))))
+         (height (min (or needed most) most))
+         ;; A place is counted in pixels.  In a terminal a character is
+         ;; one pixel wide and high.
+         (top (* (/ (- lines height) 2) (frame-char-height frame))))
+    ;; This runs after every command in the popup.
+    (unless (and (= height (frame-height syringe--popup))
+                 (equal top (frame-parameter syringe--popup 'top)))
+      (modify-frame-parameters syringe--popup
+                               `((height . ,height) (top . ,top))))
+    ;; A conversation that fits is shown from its first line, also
+    ;; after the popup was too small for it.
+    (when (eql height needed)
+      (set-window-start window (with-current-buffer buffer (point-min))))))
+
+(defun syringe--popup-place ()
+  "Give the popup its size and put it beside the window the cursor is in.
+That window is the selected one of the main frame.  The popup goes
+to the side of it where the frame has more room, against the edge of
+the frame, and is made narrower if that keeps it out of the window.
+Where the room is not even half the width the popup should have, as
+with a single window, the popup keeps its width and covers the right
+part of the window.  For its height, see `syringe--popup-fit'."
+  (let* ((frame (frame-parent syringe--popup))
+         (columns (frame-total-cols frame))
+         (width (round (* syringe-popup-width columns)))
+         (edges (window-edges (frame-selected-window frame)))
+         (room-left (nth 0 edges))
+         (room-right (- columns (nth 2 edges)))
+         ;; A terminal draws the border of the popup around it, in the
+         ;; column and the line next to it.
+         (room (- (max room-left room-right) 2))
+         (beside (>= room (/ width 2)))
+         (width (if beside (min width room) width))
+         (left (if (and beside (> room-left room-right))
+                   1
+                 (- columns width 1))))
+    (modify-frame-parameters
+     syringe--popup
+     `((width . ,width)
+       (left . ,(* left (frame-char-width frame)))))
+    ;; The width comes first: it decides where the lines are wrapped.
+    (syringe--popup-fit)))
+
+(defun syringe--popup-show (conversation)
+  "Show CONVERSATION in the popup, beside the window the cursor is in.
+The cursor stays where it is.  Return the popup."
+  (let ((frame (syringe--main-frame))
+        (buffer (syringe--chat-buffer conversation)))
+    (unless (and (frame-live-p syringe--popup)
+                 (eq (frame-parent syringe--popup) frame))
+      (when (frame-live-p syringe--popup)
+        (delete-frame syringe--popup))
+      (setq syringe--popup
+            ;; Making a frame may select it.
+            (with-selected-frame frame
+              (make-frame
+               `((parent-frame . ,frame)
+                 (minibuffer . ,(minibuffer-window frame))
+                 (visibility . nil)
+                 (no-other-frame . t)
+                 (unsplittable . t)
+                 ;; A terminal draws a border around a child frame that
+                 ;; is decorated.  A window system would give it a title.
+                 (undecorated . ,(display-graphic-p frame))
+                 (child-frame-border-width . 1))))))
+    (let ((window (frame-root-window syringe--popup)))
+      (unless (eq (window-buffer window) buffer)
+        (set-window-dedicated-p window nil)
+        (set-window-buffer window buffer)
+        (set-window-point window (with-current-buffer buffer (point-max))))
+      ;; Whatever else is shown from the popup goes to another window.
+      (set-window-dedicated-p window t))
+    (syringe--popup-place)
+    (make-frame-visible syringe--popup)
+    syringe--popup))
+
+(defun syringe--popup-hide ()
+  "Take the popup off the screen.
+If the cursor is in it, the cursor goes back to the main frame."
+  (when (frame-live-p syringe--popup)
+    (when (syringe--in-popup-p)
+      (select-frame-set-input-focus (frame-parent syringe--popup)))
+    (make-frame-invisible syringe--popup)))
+
+(defun syringe--popup-yield ()
+  "Close the popup when the minibuffer is entered from outside of it.
+What the minibuffer asks for may need the screen: a list to choose
+from is shown in a window, which the popup would cover.  The popup
+comes back after the command, if point is still on a line with a dot."
+  (when (syringe--popup-open-p)
+    (if (eq (window-frame (minibuffer-selected-window)) syringe--popup)
+        (syringe--popup-fit)
+      (syringe--popup-hide)
+      (setq syringe--followed nil))))
+
+(add-hook 'minibuffer-setup-hook #'syringe--popup-yield)
 
 ;;;; The conversation buffer
 
@@ -994,8 +1151,22 @@ robot thinks, the prompt shows ... and nothing can be typed;
 `syringe-chat-abort' stops the robot."
   (setq-local word-wrap t)
   (setq-local truncate-lines nil)
-  (add-hook 'kill-buffer-hook #'syringe--leave-windows nil t)
+  ;; When the end of a conversation is out of sight, bring it to the
+  ;; last line of the window, not to the middle.
+  (setq-local scroll-conservatively 101)
+  (add-hook 'post-command-hook #'syringe--chat-fit nil t)
+  (add-hook 'kill-buffer-hook #'syringe--leave-popup nil t)
   (add-hook 'window-selection-change-functions #'syringe--chat-selected nil t))
+
+(defun syringe--chat-fit ()
+  "Fit the popup to the conversation of this buffer, if it shows it.
+This runs after every command in a conversation: what is typed there
+may need another line, and the popup may have lent itself to a list."
+  ;; An error here would make Emacs drop this function from the hook.
+  (with-demoted-errors "Syringe: %S"
+    (when (and (syringe--popup-open-p)
+               (eq (syringe--popup-buffer) (current-buffer)))
+      (syringe--popup-fit))))
 
 (defun syringe--chat-selected (window)
   "Mark the conversation in WINDOW as read when WINDOW becomes selected."
@@ -1038,21 +1209,10 @@ It shows the title and, while the robot thinks, what it is doing."
                               "thinking")))
                  ('error "  —  failed")))))))
 
-(defun syringe--leave-windows ()
-  "Take the conversation buffer that is being killed out of its windows.
-Emacs would put some other buffer there, and the window would then
-count as a code window.  Show another conversation instead, or close
-the window if there is none."
-  (let ((other (seq-find (lambda (buffer)
-                           (and (buffer-live-p buffer)
-                                (not (eq buffer (current-buffer)))))
-                         (mapcar #'syringe-conversation-buffer
-                                 syringe--conversations))))
-    (dolist (win (get-buffer-window-list nil nil t))
-      (if other
-          (set-window-buffer win other)
-        ;; The only window of a frame cannot be closed.
-        (ignore-errors (delete-window win))))))
+(defun syringe--leave-popup ()
+  "Close the popup if it shows the conversation buffer that is being killed."
+  (when (eq (syringe--popup-buffer) (current-buffer))
+    (syringe--popup-hide)))
 
 (defun syringe--render-message (role text)
   "Insert the message TEXT, written by ROLE, just above the prompt.
@@ -1070,7 +1230,8 @@ to lines of code become links."
                             'read-only t
                             'front-sticky '(read-only)))
         (when (eq role 'robot)
-          (syringe--add-links start (point)))))))
+          (syringe--add-links start (point)))))
+    (syringe--chat-fit)))
 
 (defun syringe--add-links (start end)
   "Turn references such as src/main.c:42 between START and END into links.
@@ -1167,7 +1328,9 @@ stopping the robot does not take the message back."
         ;; the mode: `global-display-line-numbers-mode' turns them on then.
         (display-line-numbers-mode -1)
         (setq syringe--conversation conversation
-              header-line-format '(:eval (syringe--chat-header)))
+              header-line-format '(:eval (syringe--chat-header))
+              ;; The header line says all that a popup has to say.
+              mode-line-format nil)
         ;; `rear-nonsticky' lets you type after the prompt even though
         ;; the prompt is read-only.  `field' makes C-a stop after it.
         (insert (propertize syringe--prompt
@@ -1184,8 +1347,12 @@ stopping the robot does not take the message back."
     buffer))
 
 (defun syringe--open-chat (conversation)
-  "Show CONVERSATION in the conversation window and go there."
-  (select-window (syringe--show (syringe--chat-buffer conversation) 'chat))
+  "Show CONVERSATION in the popup and go there."
+  (let ((popup (syringe--popup-show conversation)))
+    (select-frame-set-input-focus popup)
+    ;; If the cursor was in the popup already, this is what makes the
+    ;; buffer of the conversation the current one.
+    (select-window (frame-root-window popup)))
   (goto-char (point-max))
   (syringe--mark-read conversation))
 
@@ -1771,8 +1938,7 @@ the commit that is checked out? ")
   "Start a review of KIND in the repository that contains DIRECTORY.
 KIND is `unstaged' or a revision; see `syringe--change-diff'.  Show
 the diff in the selected window, or in the window that already shows
-a diff.  The code and conversation windows appear when they are first
-needed.
+a diff.  The code window appears when it is first needed.
 
 A review belongs to the commit that is checked out.  If the open
 review is this one already, only take its diff again.  If a review
