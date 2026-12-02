@@ -68,6 +68,8 @@
 ;;                              conversation, or remove the dot that is there
 ;;   syringe-open-conversation  jump to the closest dot and go into its
 ;;                              conversation, or leave the conversation
+;;   syringe-pin-conversation   keep the conversation that is open on the
+;;                              screen wherever the cursor goes, or let go
 ;;   syringe-next-dot           jump to the next dot
 ;;   syringe-previous-dot       jump to the previous dot
 ;;   syringe-list-dots          choose a dot from a list and jump to it
