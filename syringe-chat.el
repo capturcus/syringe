@@ -256,6 +256,10 @@ stopping the robot does not take the message back."
         (syringe--show-prompt)))
     buffer))
 
+(defun syringe--popup-show (conversation)
+  "Show CONVERSATION in the popup; see `syringe--popup-display'."
+  (syringe--popup-display (syringe--chat-buffer conversation)))
+
 (defun syringe--open-chat (conversation)
   "Show CONVERSATION in the popup and go there."
   (let ((popup (syringe--popup-show conversation)))

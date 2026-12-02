@@ -17,6 +17,7 @@
 (declare-function syringe--diff-line-info "syringe-diff" ())
 (declare-function syringe--diff-position "syringe-diff" (conversation))
 (declare-function syringe--open-chat "syringe-chat" (conversation))
+(declare-function syringe--popup-show "syringe-chat" (conversation))
 (declare-function syringe--refresh-soon "syringe-diff" ())
 (declare-function syringe--show-prompt "syringe-chat" ())
 

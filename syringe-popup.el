@@ -12,9 +12,6 @@
 (require 'pulse)
 (require 'syringe-core)
 
-;; These are defined in parts that are loaded after this one.
-(declare-function syringe--chat-buffer "syringe-chat" (conversation))
-
 ;;;; Windows
 
 ;; A window is recognized by what it shows right now, not by where it
@@ -173,35 +170,43 @@ part of the window.  For its height, see `syringe--popup-fit'."
     ;; The width comes first: it decides where the lines are wrapped.
     (syringe--popup-fit)))
 
-(defun syringe--popup-show (conversation)
-  "Show CONVERSATION in the popup, beside the window the cursor is in.
+(defun syringe--make-child-frame (frame)
+  "Return a new frame that floats over FRAME and is not on the screen yet."
+  ;; Making a frame may select it.
+  (with-selected-frame frame
+    (make-frame
+     `((parent-frame . ,frame)
+       (minibuffer . ,(minibuffer-window frame))
+       (visibility . nil)
+       (no-other-frame . t)
+       (unsplittable . t)
+       ;; A terminal draws a border around a child frame that is
+       ;; decorated.  A window system would give it a title.
+       (undecorated . ,(display-graphic-p frame))
+       (child-frame-border-width . 1)))))
+
+(defun syringe--frame-show (frame buffer)
+  "Make FRAME, which has one window, show BUFFER.
+Return non-nil if it showed another buffer before."
+  (let ((window (frame-root-window frame)))
+    (unless (eq (window-buffer window) buffer)
+      (set-window-dedicated-p window nil)
+      (set-window-buffer window buffer)
+      ;; Whatever else is shown from the frame goes to another window.
+      (set-window-dedicated-p window t))))
+
+(defun syringe--popup-display (buffer)
+  "Show BUFFER in the popup, beside the window the cursor is in.
 The cursor stays where it is.  Return the popup."
-  (let ((frame (syringe--main-frame))
-        (buffer (syringe--chat-buffer conversation)))
+  (let ((frame (syringe--main-frame)))
     (unless (and (frame-live-p syringe--popup)
                  (eq (frame-parent syringe--popup) frame))
       (when (frame-live-p syringe--popup)
         (delete-frame syringe--popup))
-      (setq syringe--popup
-            ;; Making a frame may select it.
-            (with-selected-frame frame
-              (make-frame
-               `((parent-frame . ,frame)
-                 (minibuffer . ,(minibuffer-window frame))
-                 (visibility . nil)
-                 (no-other-frame . t)
-                 (unsplittable . t)
-                 ;; A terminal draws a border around a child frame that
-                 ;; is decorated.  A window system would give it a title.
-                 (undecorated . ,(display-graphic-p frame))
-                 (child-frame-border-width . 1))))))
-    (let ((window (frame-root-window syringe--popup)))
-      (unless (eq (window-buffer window) buffer)
-        (set-window-dedicated-p window nil)
-        (set-window-buffer window buffer)
-        (set-window-point window (with-current-buffer buffer (point-max))))
-      ;; Whatever else is shown from the popup goes to another window.
-      (set-window-dedicated-p window t))
+      (setq syringe--popup (syringe--make-child-frame frame)))
+    (when (syringe--frame-show syringe--popup buffer)
+      (set-window-point (frame-root-window syringe--popup)
+                        (with-current-buffer buffer (point-max))))
     (syringe--popup-place)
     (make-frame-visible syringe--popup)
     syringe--popup))
