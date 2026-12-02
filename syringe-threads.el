@@ -781,13 +781,25 @@ from there.  In a thread, go back to the line that it is under."
           (or (car (syringe--threads-at-line))
               (user-error "There is no thread under this line"))))))
 
+(defun syringe--view-starts ()
+  "Return where each comment and thread of the view starts, from the top.
+That is the line after each line of = signs."
+  (save-excursion
+    (goto-char (point-min))
+    (let ((starts nil))
+      (while (text-property-search-forward 'syringe-rule t t)
+        (forward-line 1)
+        (push (point) starts))
+      (nreverse starts))))
+
 (defun syringe--step-thread (forward)
   "Go to the next thread that is not resolved.
 With FORWARD nil, go to the one before.
 In the diff or in a file, go to the line that the thread is under.
-In the view, go to the thread.  In the frame of a thread, go into
-the next thread under the same line, and after the last one go on
-from the line that they are under."
+In the frame of a thread, go into the next thread under the same
+line, and after the last one go on from the line that they are under.
+The view shows everything, so there go to the next thing that it
+shows: a thread, resolved or not, or a comment that is in no thread."
   (let ((open (lambda (thread) (not (syringe-thread-resolved thread)))))
     (cond (syringe--thread
            (let ((thread syringe--thread))
@@ -801,28 +813,13 @@ from the line that they are under."
                    (syringe--enter-thread next)
                  (syringe--step-thread forward)))))
           ((derived-mode-p 'syringe-github-mode)
-           (let ((here (get-text-property (point) 'syringe-thread))
-                 (position (point))
-                 (found nil))
-             (while (and (not found)
-                         (setq position
-                               (if forward
-                                   (next-single-property-change
-                                    position 'syringe-thread)
-                                 (previous-single-property-change
-                                  position 'syringe-thread))))
-               (let ((thread (get-text-property
-                              (if forward position (max (1- position) 1))
-                              'syringe-thread)))
-                 (when (and thread (not (eq thread here)) (funcall open thread))
-                   (setq found thread))))
-             (unless found
-               (user-error "No more threads that are not resolved"))
-             (goto-char (prop-match-beginning
-                         (save-excursion
-                           (goto-char (point-min))
-                           (text-property-search-forward 'syringe-thread
-                                                         found #'eq))))))
+           (let ((starts (syringe--view-starts)))
+             (goto-char
+              (or (if forward
+                      (seq-find (lambda (start) (> start (point))) starts)
+                    (seq-find (lambda (start) (< start (point)))
+                              (reverse starts)))
+                  (user-error "No more comments")))))
           (t
            (let ((overlay (seq-find
                            (lambda (overlay)
@@ -841,13 +838,15 @@ resolved")))))))))
 
 (defun syringe-next-thread ()
   "Go to the next thread of the pull request that is not resolved.
-See `syringe--step-thread' for where that is."
+In the view, go to the next comment or thread of any kind.  See
+`syringe--step-thread' for where that is."
   (interactive)
   (syringe--step-thread t))
 
 (defun syringe-previous-thread ()
   "Go to the previous thread of the pull request that is not resolved.
-See `syringe--step-thread' for where that is."
+In the view, go to the previous comment or thread of any kind.  See
+`syringe--step-thread' for where that is."
   (interactive)
   (syringe--step-thread nil))
 
