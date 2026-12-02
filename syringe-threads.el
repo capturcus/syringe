@@ -257,7 +257,7 @@ text for this thread is put after its prompt again."
                    (equal (plist-get change :id) (syringe-comment-id comment)))
                  changes)
        dim))
-    (syringe--insert "> "
+    (syringe--insert (if (assoc id syringe--editing) "edit> " "> ")
                      'face 'syringe-prompt
                      'rear-nonsticky t
                      'syringe-item id

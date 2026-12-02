@@ -32,6 +32,10 @@
 (defvar-local syringe--filter nil
   "What the view of the pull request shows: nil, `pending' or `unseen'.")
 
+(defvar-local syringe--editing nil
+  "The pending comments whose text is being edited, as (THREAD-ID . COMMENT).
+The text is in the input line of the thread.")
+
 (defvar-local syringe--rows nil
   "How many lines this buffer takes in a window, as (WIDTH . LINES), or nil.")
 

@@ -198,25 +198,59 @@ line %d of the newest code and says that it is outdated."
 (defun syringe-github-save ()
   "Save the text that is typed after the prompt at point as a pending comment.
 It becomes a reply in its thread, or the first comment of a thread
-that you started with `syringe-add-comment'.  GitHub keeps it in your
-pending review, which only you see.  If GitHub refuses, the text
-stays where it is and the reason is shown."
+that you started with `syringe-add-comment', or the new text of a comment
+that you are editing.  GitHub keeps it in your pending review, which
+only you see.  If GitHub refuses, the text stays where it is and the
+reason is shown."
   (interactive)
   (pcase-let* ((`(,thread ,start ,end)
                 (or (syringe--input)
                     (user-error "Type a comment after a prompt first")))
                (text (string-trim (buffer-substring-no-properties start end)))
-               (id (syringe-thread-id thread)))
+               (id (syringe-thread-id thread))
+               (editing (cdr (assoc id syringe--editing))))
     (when (string-empty-p text)
       (user-error "Type a comment first"))
-    (cond ((syringe--draft-p thread)
+    (cond (editing
+           (syringe-github-edit syringe--root (syringe-comment-id editing)
+                                text))
+          ((syringe--draft-p thread)
            (syringe--save-draft thread text))
           (t
            (syringe-github-reply syringe--root (syringe--pending-review)
                                  id text)))
     (delete-region start end)
-    (setq syringe--drafts (delq thread syringe--drafts))
+    (setq syringe--editing (assoc-delete-all id syringe--editing)
+          syringe--drafts (delq thread syringe--drafts))
     (syringe--github-load)))
+
+(defun syringe-edit-comment ()
+  "Put the text of your pending comment at point into the input line.
+Change it there; \\[syringe-github-save] then saves the new text in
+place of the old.  Call this again in the thread to give the change
+up."
+  (interactive)
+  (let* ((thread (or (syringe--thread-here)
+                     (user-error "There is no thread here")))
+         (id (syringe-thread-id thread))
+         (comment (get-text-property (pos-bol) 'syringe-comment))
+         (text (cond ((assoc id syringe--editing)
+                      (setq syringe--editing
+                            (assoc-delete-all id syringe--editing))
+                      "")
+                     ((and comment
+                           (eq (syringe-comment-state comment) 'pending))
+                      (push (cons id comment) syringe--editing)
+                      (syringe-comment-body comment))
+                     (t (user-error "Only a pending comment of yours can \
+be edited")))))
+    (syringe--go-to-input thread)
+    (pcase-let ((`(,_ ,start ,end) (syringe--input)))
+      (delete-region start end)
+      (insert text))
+    ;; The prompt says whether a comment is being edited.
+    (syringe--redraw)
+    (syringe--go-to-input thread)))
 
 (provide 'syringe-comments)
 ;;; syringe-comments.el ends here
