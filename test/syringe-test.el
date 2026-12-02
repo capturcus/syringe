@@ -2103,5 +2103,49 @@ See `syringe-test-call-with-pull-request'."
   (with-current-buffer syringe--diff-buffer
     (syringe-github-refresh)))
 
+(ert-deftest syringe-test-pull-request-found ()
+  "A review shows the pull request of its commit, with a line above the diff."
+  (syringe-test-with-pull-request
+    (syringe-test-start)
+    (should (equal syringe--pull-number 12))
+    (should (equal (assq 'find syringe-test-wrote)
+                   (list 'find (string-trim
+                                (syringe-test-git "rev-parse" "HEAD")))))
+    (with-current-buffer syringe--diff-buffer
+      ;; The line stands under the message of the commit.  Nothing of
+      ;; you is pending, and everything of the others is unseen: five
+      ;; comments in threads, a general comment and a review.
+      (should (string-match-p
+               "Why the second commit\\.\n\nPull request #12: Rework  \
+(7 unseen, 0 pending)\ndiff --git "
+               (syringe-test-text)))
+      ;; It is not a part of the diff.
+      (should-not (string-search "Pull request" (syringe--shown-diff)))
+      (goto-char (point-min))
+      (search-forward "Pull request")
+      (syringe-diff-visit)
+      (should (equal (buffer-name) syringe--view-buffer)))))
+
+(ert-deftest syringe-test-pull-request-chosen ()
+  "The pull request is remembered for the repository, and can be turned off."
+  (syringe-test-with-pull-request
+    (syringe-test-start)
+    (syringe-test-write "notes.txt" "more\n" t)
+    ;; Another review of the same commit: GitHub is not asked again
+    ;; which pull request has the commit.
+    (setq syringe-test-wrote nil)
+    (syringe-start syringe-test-root)
+    (should (equal syringe--pull-number 12))
+    (should (plist-get syringe--pull-request :title))
+    (should-not (assq 'find syringe-test-wrote))
+    ;; The brief of its robot names the pull request.
+    (should (string-search "pull request #12" (syringe-test-prompt)))
+    (syringe-choose-pull-request nil)
+    (should-not syringe--pull-number)
+    (should-not (string-search "Pull request" (syringe-test-diff)))
+    (syringe-start syringe-test-root "HEAD~1")
+    (should-not syringe--pull-number)
+    (should-not (assq 'find syringe-test-wrote))))
+
 (provide 'syringe-test)
 ;;; syringe-test.el ends here
