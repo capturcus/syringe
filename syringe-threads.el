@@ -556,6 +556,18 @@ robot is about one of its comments."
                           "")))
       'face (or (syringe--thread-face thread) 'syringe-dim)))))
 
+(defun syringe--folded-room (thread window)
+  "Return what is drawn for THREAD, which is folded, under a line of WINDOW.
+That is its line, as long as a line of WINDOW can be, and a line end.
+All of it has the background of a folded thread, to tell it from
+the code."
+  (let ((room (concat (truncate-string-to-width
+                       (syringe--folded-line thread)
+                       (window-max-chars-per-line window) nil ?\s t)
+                      "\n")))
+    (add-face-text-property 0 (length room) 'syringe-thread-folded t room)
+    room))
+
 (defun syringe--lay-out-threads (window)
   "Draw the room for the threads under the lines of WINDOW's buffer.
 A folded thread gets one line, which shows it.  Any other thread gets
@@ -572,10 +584,7 @@ below for the border of the frame."
                    (mapconcat
                     (lambda (thread)
                       (if (syringe--folded-p thread)
-                          (concat (truncate-string-to-width
-                                   (syringe--folded-line thread)
-                                   (window-body-width window) nil nil t)
-                                  "\n")
+                          (syringe--folded-room thread window)
                         (make-string (+ 2 (syringe--thread-height thread
                                                                   window))
                                      ?\n)))
