@@ -1,0 +1,231 @@
+;;; syringe-popup.el --- Windows, and the popup that floats over them  -*- lexical-binding: t; -*-
+
+;;; Commentary:
+
+;; Part of syringe; see syringe.el.
+;;
+;; This part finds the windows of a review and has the popup, a frame
+;; that floats over them.
+
+;;; Code:
+
+(require 'pulse)
+(require 'syringe-core)
+
+;; These are defined in parts that are loaded after this one.
+(declare-function syringe--chat-buffer "syringe-chat" (conversation))
+
+;;;; Windows
+
+;; A window is recognized by what it shows right now, not by where it
+;; is.  So you can resize the windows, move buffers between them and
+;; close them; a window that is needed and missing is made again.
+
+(defun syringe--main-frame ()
+  "Return the frame with the diff and the code.
+That is the selected frame, or its parent while the cursor is in the
+popup."
+  (if (syringe--in-popup-p)
+      (frame-parent)
+    (selected-frame)))
+
+(defun syringe--window-role (window)
+  "Return what WINDOW shows: `diff', `code', or nil.
+`code' is any ordinary window that does not show the diff."
+  (cond ((equal (buffer-name (window-buffer window)) syringe--diff-buffer)
+         'diff)
+        ((or (window-dedicated-p window)
+             (window-parameter window 'window-side))
+         nil)
+        (t 'code)))
+
+(defun syringe--window (role)
+  "Return the window of the main frame that shows ROLE, or nil.
+Of several such windows, return the most recently used one."
+  (car (sort (seq-filter (lambda (window)
+                           (eq (syringe--window-role window) role))
+                         (window-list (syringe--main-frame) 'no-minibuffer))
+             (lambda (a b) (> (window-use-time a) (window-use-time b))))))
+
+(defun syringe--code-window ()
+  "Return the window that shows live code, making one if there is none.
+A new one goes to the right of the diff.  Without a diff window, the
+selected window of the main frame is split."
+  (or (syringe--window 'code)
+      (split-window (or (syringe--window 'diff)
+                        (frame-selected-window (syringe--main-frame)))
+                    nil 'right)))
+
+(defun syringe--show-code (buffer position select)
+  "Show POSITION of BUFFER in the code window.
+The line is marked until the next key press, to make it easy to find.
+With SELECT non-nil, go to that window too."
+  (let ((win (syringe--code-window)))
+    (set-window-buffer win buffer)
+    (with-selected-window win
+      (goto-char position)
+      (recenter)
+      (pulse-momentary-highlight-one-line (point)))
+    (when select
+      (select-window win))))
+
+;;;; The popup
+
+;; A conversation is shown in a popup: a frame that floats over the
+;; windows, a child of the frame they are in.  There is one popup.  It
+;; is made when it is first needed, and closing it hides it.
+
+(defcustom syringe-popup-width 0.55
+  "How wide the popup of a conversation is, as a part of its frame's width."
+  :type 'float
+  :group 'syringe)
+
+(defcustom syringe-popup-max-height 0.9
+  "How high the popup of a conversation gets, as a part of its frame's height.
+The popup is as high as its conversation, up to this.  Its border
+is part of the height."
+  :type 'float
+  :group 'syringe)
+
+(defvar syringe--popup nil
+  "The frame that shows a conversation over the windows, or nil.")
+
+(defvar syringe--followed nil
+  "Where point was when `syringe--follow' last looked; see `syringe--place'.")
+
+(defun syringe--in-popup-p ()
+  "Return non-nil if the cursor is in the popup."
+  (and syringe--popup (eq (selected-frame) syringe--popup)))
+
+(defun syringe--popup-open-p ()
+  "Return non-nil if the popup is on the screen."
+  (and (frame-live-p syringe--popup)
+       ;; For a frame that is an icon, this is `icon'.
+       (eq (frame-visible-p syringe--popup) t)))
+
+(defun syringe--popup-buffer ()
+  "Return the buffer that the popup shows, or nil if there is no popup."
+  (and (frame-live-p syringe--popup)
+       ;; The root window is no live window once another program has
+       ;; split it.
+       (window-live-p (frame-root-window syringe--popup))
+       (window-buffer (frame-root-window syringe--popup))))
+
+(defun syringe--popup-fit ()
+  "Make the popup as high as its conversation and put it half way down.
+The conversation is counted in lines as the popup shows them, so a
+long line that is wrapped counts as often as it is wrapped.  A
+conversation that needs more than `syringe-popup-max-height' gets
+that much, and shows its end.  So does whatever else is shown in the
+popup for a while, such as the list of Helm."
+  (let* ((frame (frame-parent syringe--popup))
+         (lines (frame-total-lines frame))
+         ;; A terminal draws the border of the popup around it, in the
+         ;; line above and the line below.
+         (most (- (round (* syringe-popup-max-height lines)) 2))
+         (buffer (syringe--popup-buffer))
+         (window (frame-root-window syringe--popup))
+         (needed (and buffer
+                      (with-current-buffer buffer
+                        (and (derived-mode-p 'syringe-chat-mode)
+                             ;; One more for the header line.
+                             (1+ (count-screen-lines nil nil nil window))))))
+         (height (min (or needed most) most))
+         ;; A place is counted in pixels.  In a terminal a character is
+         ;; one pixel wide and high.
+         (top (* (/ (- lines height) 2) (frame-char-height frame))))
+    ;; This runs after every command in the popup.
+    (unless (and (= height (frame-height syringe--popup))
+                 (equal top (frame-parameter syringe--popup 'top)))
+      (modify-frame-parameters syringe--popup
+                               `((height . ,height) (top . ,top))))
+    ;; A conversation that fits is shown from its first line, also
+    ;; after the popup was too small for it.
+    (when (eql height needed)
+      (set-window-start window (with-current-buffer buffer (point-min))))))
+
+(defun syringe--popup-place ()
+  "Give the popup its size and put it beside the window the cursor is in.
+That window is the selected one of the main frame.  The popup goes
+to the side of it where the frame has more room, against the edge of
+the frame, and is made narrower if that keeps it out of the window.
+Where the room is not even half the width the popup should have, as
+with a single window, the popup keeps its width and covers the right
+part of the window.  For its height, see `syringe--popup-fit'."
+  (let* ((frame (frame-parent syringe--popup))
+         (columns (frame-total-cols frame))
+         (width (round (* syringe-popup-width columns)))
+         (edges (window-edges (frame-selected-window frame)))
+         (room-left (nth 0 edges))
+         (room-right (- columns (nth 2 edges)))
+         ;; A terminal draws the border of the popup around it, in the
+         ;; column and the line next to it.
+         (room (- (max room-left room-right) 2))
+         (beside (>= room (/ width 2)))
+         (width (if beside (min width room) width))
+         (left (if (and beside (> room-left room-right))
+                   1
+                 (- columns width 1))))
+    (modify-frame-parameters
+     syringe--popup
+     `((width . ,width)
+       (left . ,(* left (frame-char-width frame)))))
+    ;; The width comes first: it decides where the lines are wrapped.
+    (syringe--popup-fit)))
+
+(defun syringe--popup-show (conversation)
+  "Show CONVERSATION in the popup, beside the window the cursor is in.
+The cursor stays where it is.  Return the popup."
+  (let ((frame (syringe--main-frame))
+        (buffer (syringe--chat-buffer conversation)))
+    (unless (and (frame-live-p syringe--popup)
+                 (eq (frame-parent syringe--popup) frame))
+      (when (frame-live-p syringe--popup)
+        (delete-frame syringe--popup))
+      (setq syringe--popup
+            ;; Making a frame may select it.
+            (with-selected-frame frame
+              (make-frame
+               `((parent-frame . ,frame)
+                 (minibuffer . ,(minibuffer-window frame))
+                 (visibility . nil)
+                 (no-other-frame . t)
+                 (unsplittable . t)
+                 ;; A terminal draws a border around a child frame that
+                 ;; is decorated.  A window system would give it a title.
+                 (undecorated . ,(display-graphic-p frame))
+                 (child-frame-border-width . 1))))))
+    (let ((window (frame-root-window syringe--popup)))
+      (unless (eq (window-buffer window) buffer)
+        (set-window-dedicated-p window nil)
+        (set-window-buffer window buffer)
+        (set-window-point window (with-current-buffer buffer (point-max))))
+      ;; Whatever else is shown from the popup goes to another window.
+      (set-window-dedicated-p window t))
+    (syringe--popup-place)
+    (make-frame-visible syringe--popup)
+    syringe--popup))
+
+(defun syringe--popup-hide ()
+  "Take the popup off the screen.
+If the cursor is in it, the cursor goes back to the main frame."
+  (when (frame-live-p syringe--popup)
+    (when (syringe--in-popup-p)
+      (select-frame-set-input-focus (frame-parent syringe--popup)))
+    (make-frame-invisible syringe--popup)))
+
+(defun syringe--popup-yield ()
+  "Close the popup when the minibuffer is entered from outside of it.
+What the minibuffer asks for may need the screen: a list to choose
+from is shown in a window, which the popup would cover.  The popup
+comes back after the command, if point is still on a line with a dot."
+  (when (syringe--popup-open-p)
+    (if (eq (window-frame (minibuffer-selected-window)) syringe--popup)
+        (syringe--popup-fit)
+      (syringe--popup-hide)
+      (setq syringe--followed nil))))
+
+(add-hook 'minibuffer-setup-hook #'syringe--popup-yield)
+
+(provide 'syringe-popup)
+;;; syringe-popup.el ends here

@@ -5,4 +5,4 @@ EMACS ?= emacs
 
 .PHONY: check
 check:
-	$(EMACS) --batch -Q -L . -l tools/check.el $(wildcard syringe.el test/*.el)
+	$(EMACS) --batch -Q -L . -l tools/check.el $(wildcard syringe*.el test/*.el)

@@ -1,0 +1,260 @@
+;;; syringe-core.el --- The state of a review, and what every part needs  -*- lexical-binding: t; -*-
+
+;;; Commentary:
+
+;; Part of syringe; see syringe.el.
+;;
+;; This part holds the state of the open review and of its pull
+;; request, saves it, and has the small functions that the other parts
+;; share.
+
+;;; Code:
+
+(require 'cl-lib)
+(require 'seq)
+(require 'subr-x)
+
+(defgroup syringe nil
+  "Review a diff next to the live code, with a robot in a popup."
+  :group 'tools)
+
+;;;; The open review
+
+(cl-defstruct (syringe-conversation
+               (:constructor syringe--conversation-create)
+               (:copier nil))
+  "A conversation about one line.
+It is marked by up to two dots: one on the line in the diff and one
+on the same line in the live code."
+  title            ; where the line is, a string such as "src/main.rs:42"
+  messages         ; (ROLE . TEXT) pairs, oldest first; see `syringe--say'
+  buffer           ; the buffer that shows the conversation, or nil
+  diff-dot         ; the dot in the diff, or nil
+  code-dot         ; the dot in the live code, or nil
+  ;; The line as it was last seen in the code, to find it again when
+  ;; the code has changed; see `syringe--find-code-line'.
+  code-file        ; its file, relative to the root, or nil
+  code-line        ; its line number
+  code-text        ; its text
+  code-above       ; the lines above it, the nearest first
+  code-below       ; the lines below it, the nearest first
+  ;; The line as it was last seen in the diff, for a line that is not
+  ;; in the code, such as a removed line.
+  diff-file        ; the file whose part of the diff it is in, or nil
+  diff-text        ; the line of the diff, with its first character
+  diff-number      ; its line number in that file
+  lost             ; non-nil when the line is not found any more
+  told             ; (PLACE . TEXT): what the robot last heard about the line
+  (state 'read)    ; `read', `thinking', `unread' or `error': the dot's color
+  activity)        ; what the robot is doing while it thinks, a string or nil
+
+(defvar syringe--conversations nil
+  "Every conversation, newest first.")
+
+(defvar syringe--file nil
+  "The file that the current review is saved in, or nil without a review.")
+
+(defvar syringe--about nil
+  "Facts about the current review, a property list.
+:created is when it started and :kind what it reviews; see
+`syringe--change-diff'.  :commit is the commit the review belongs to
+and :head its short name and subject.  :changed is non-nil once the
+diff has changed since the robot read it.")
+
+(defvar syringe--root nil
+  "Root directory of the repository under review.")
+
+(defvar syringe--session nil
+  "The robot session that read the diff when the review started.
+Every conversation is held in it.")
+
+(defvar syringe--session-state nil
+  "State of `syringe--session': `preparing', `ready', `failed', or nil.")
+
+(defvar syringe--session-process nil
+  "The robot process that is at work in `syringe--session', or nil.
+It reads the diff or works on a message; there is never more than one.")
+
+(defvar syringe--session-error nil
+  "Why `syringe--session' failed, a string.")
+
+(defvar syringe--asking nil
+  "The conversation whose message the robot is working on, or nil.")
+
+(defvar syringe--stopping nil
+  "The conversation whose message the robot was told to stop, or nil.
+It is set until the robot has stopped.")
+
+(defvar syringe--asked-last nil
+  "The conversation that the robot answered in last, or nil.
+A message in another conversation says that the subject changes.")
+
+(defvar syringe--waiting nil
+  "The messages that wait for the robot to be free, the oldest first.
+Each is (CONVERSATION . TEXT).")
+
+(defconst syringe--diff-buffer "*syringe-diff*"
+  "Name of the buffer that shows the diff under review.")
+
+;;;; Git and files
+
+(defun syringe--git (root &rest args)
+  "Run git with ARGS in ROOT.
+Return its output without the final newline, or nil if git failed."
+  (with-temp-buffer
+    (setq default-directory root)
+    (and (eq 0 (apply #'call-process "git" nil t nil args))
+         (string-trim-right (buffer-string)))))
+
+(defun syringe--git-diff (root args)
+  "Return what `git diff' with ARGS prints in the git repository at ROOT."
+  (with-temp-buffer
+    (setq default-directory root)
+    (let ((status (apply #'call-process "git" nil t nil
+                         "--no-pager" "diff" "--no-color" "--no-ext-diff"
+                         args)))
+      (unless (eq status 0)
+        (user-error "Git diff failed: %s" (string-trim (buffer-string))))
+      (buffer-string))))
+
+(defun syringe--directory (root)
+  "Return the directory with the saved reviews of the repository at ROOT."
+  (expand-file-name "syringe"
+                    (or (syringe--git root "rev-parse" "--absolute-git-dir")
+                        (user-error "No git repository at %s" root))))
+
+(defun syringe--diff-file (file)
+  "Return the file with the diff of the review saved in FILE."
+  (concat (file-name-sans-extension file) ".diff"))
+
+;; `utf-8-emacs' writes any text that a buffer can hold, also the bytes
+;; of a file in the diff that is not valid UTF-8, and reads it back the same.
+
+(defun syringe--read-text (file)
+  "Return the contents of FILE as a string."
+  (with-temp-buffer
+    (let ((coding-system-for-read 'utf-8-emacs))
+      (insert-file-contents file))
+    (buffer-string)))
+
+(defun syringe--write-text (file text)
+  "Write the string TEXT to FILE."
+  (let ((coding-system-for-write 'utf-8-emacs))
+    (with-temp-file file
+      (insert text))))
+
+;;;; Saving
+
+(defconst syringe--saved-slots
+  '(title
+    state
+    told
+    lost
+    code-file
+    code-line
+    code-text
+    code-above
+    code-below
+    diff-file
+    diff-text
+    diff-number
+    messages)
+  "The slots of a conversation that are saved, in the order of the file.")
+
+(defun syringe--conversation-data (conversation)
+  "Return what is saved of CONVERSATION, as a property list."
+  (cl-loop for slot in syringe--saved-slots
+           collect (intern (format ":%s" slot))
+           collect (cl-struct-slot-value 'syringe-conversation slot
+                                         conversation)))
+
+(defun syringe--conversation-from-data (data)
+  "Return the conversation that the property list DATA describes."
+  (let ((conversation (syringe--conversation-create)))
+    (dolist (slot syringe--saved-slots)
+      (setf (cl-struct-slot-value 'syringe-conversation slot conversation)
+            (plist-get data (intern (format ":%s" slot)))))
+    ;; The review was closed while the robot was thinking.
+    (when (eq (syringe-conversation-state conversation) 'thinking)
+      (setf (syringe-conversation-state conversation) 'error
+            (syringe-conversation-messages conversation)
+            (append (syringe-conversation-messages conversation)
+                    (list (cons 'error "The robot was stopped before it \
+answered.  Send your message again.")))))
+    conversation))
+
+(defun syringe--save ()
+  "Save the current review, if there is one, to its file."
+  (when syringe--file
+    (let ((data (list :about syringe--about
+                      :session syringe--session
+                      :session-ready (eq syringe--session-state 'ready)
+                      :conversations (mapcar #'syringe--conversation-data
+                                             syringe--conversations)))
+          (new (concat syringe--file ".new"))
+          (print-length nil)
+          (print-level nil)
+          (indent-tabs-mode nil))
+      ;; Write a new file and put it in place of the old one, so that a
+      ;; crash in the middle leaves the old one whole.
+      (syringe--write-text new (pp-to-string data))
+      (rename-file new syringe--file t))))
+
+(add-hook 'kill-emacs-hook #'syringe--save)
+
+;;;; Small things
+
+(defconst syringe--context 3
+  "How many lines above and below a line are remembered with it.")
+
+(defun syringe--lines ()
+  "Return the lines of the current buffer as a vector of strings."
+  (save-restriction
+    (widen)
+    (vconcat (split-string (buffer-substring-no-properties
+                            (point-min) (point-max))
+                           "\n"))))
+
+(defun syringe--line-start (index)
+  "Return the position where line INDEX of the current buffer starts.
+The first line is line 0."
+  (save-excursion
+    (save-restriction
+      (widen)
+      (goto-char (point-min))
+      (forward-line index)
+      (point))))
+
+(defun syringe--in-review-p ()
+  "Return non-nil if the current buffer visits a file of the open review."
+  (and syringe--file
+       buffer-file-name
+       (file-in-directory-p buffer-file-name syringe--root)))
+
+(defun syringe--choose (prompt things label)
+  "Let the user choose one of THINGS in the minibuffer; return it.
+PROMPT is the prompt.  LABEL is a function that returns the line to
+show for a thing.  The lines are shown in the order of THINGS.  With
+`helm-mode' the list looks like the other Helm lists."
+  (let ((choices nil))
+    (dolist (thing things)
+      (let ((line (funcall label thing))
+            (count 1))
+        ;; Two things may read the same; number the later ones.
+        (while (assoc line choices)
+          (setq line (format "%s (%d)" (funcall label thing) (cl-incf count))))
+        (push (cons line thing) choices)))
+    (setq choices (nreverse choices))
+    (cdr (assoc (completing-read
+                 prompt
+                 (lambda (string predicate action)
+                   (if (eq action 'metadata)
+                       ;; Keep the order instead of sorting by name.
+                       '(metadata (display-sort-function . identity)
+                                  (cycle-sort-function . identity))
+                     (complete-with-action action choices string predicate)))
+                 nil t)
+                choices))))
+
+(provide 'syringe-core)
+;;; syringe-core.el ends here
