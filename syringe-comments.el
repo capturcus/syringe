@@ -252,5 +252,20 @@ be edited")))))
     (syringe--redraw)
     (syringe--go-to-input thread)))
 
+(defun syringe-delete-comment ()
+  "Delete your pending comment at point.
+On a thread that is not saved yet, give the thread up."
+  (interactive)
+  (let ((thread (syringe--thread-here))
+        (comment (get-text-property (pos-bol) 'syringe-comment)))
+    (cond ((and thread (syringe--draft-p thread))
+           (setq syringe--drafts (delq thread syringe--drafts))
+           (syringe--github-show))
+          ((not (and comment (eq (syringe-comment-state comment) 'pending)))
+           (user-error "Only a pending comment of yours can be deleted"))
+          ((y-or-n-p "Delete this pending comment? ")
+           (syringe-github-delete syringe--root (syringe-comment-id comment))
+           (syringe--github-load)))))
+
 (provide 'syringe-comments)
 ;;; syringe-comments.el ends here
