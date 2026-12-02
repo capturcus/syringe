@@ -354,7 +354,7 @@ many of your comments are pending."
                              (plist-get syringe--pull-request :title)
                              (length (syringe--unseen))
                              (length (syringe--pending-comments)))
-                     'face 'bold
+                     'face 'syringe-pull-request
                      'syringe-status t))))))))
 
 (defun syringe--shown-diff ()

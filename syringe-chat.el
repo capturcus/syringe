@@ -16,22 +16,6 @@
 (declare-function syringe--ask "syringe-robot" (conversation text))
 (declare-function syringe--interrupt "syringe-robot" (conversation))
 
-(defface syringe-user '((t :inherit font-lock-keyword-face))
-  "Face of your messages in a conversation."
-  :group 'syringe)
-
-(defface syringe-robot '((t :inherit font-lock-string-face))
-  "Face of the robot's messages in a conversation."
-  :group 'syringe)
-
-(defface syringe-error '((t :inherit error))
-  "Face of an error message in a conversation."
-  :group 'syringe)
-
-(defface syringe-prompt '((t :inherit minibuffer-prompt))
-  "Face of the prompt in a conversation."
-  :group 'syringe)
-
 ;;;; The conversation buffer
 
 ;; Every conversation has its own buffer.  It holds the old messages,
@@ -163,7 +147,7 @@ the name of a file without a line is a link too, to the file."
           (when (and (or line (and files (string-match-p "[./]" name)))
                      (file-regular-p file))
             (make-text-button (match-beginning 0) (match-end 0)
-                              'face (if face (list 'button face) 'button)
+                              'face (if face (list 'syringe-link face) 'syringe-link)
                               'help-echo (if line
                                              "RET: go to this line"
                                            "RET: go to this file")
