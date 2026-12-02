@@ -19,18 +19,27 @@ The tests are in `test/syringe-test.el`.
 
 ## Areas
 
-The subject of a commit starts with the part that it changes.  For
-`syringe.el` that is one of its sections:
+The subject of a commit starts with the part that it changes.  The
+code is in `syringe.el` and in the files `syringe-*.el` next to it:
 
-    diff      the diff buffer and the commands that start a review
-    dots      the dots, the conversations behind them, finding a line again
-    chat      the conversation buffer and the popup that shows it
-    robot     what the robot is told and what is done with its answers
-    engine    the three functions that run the robot
-    reviews   saving reviews and opening them again
+    core      syringe-core.el: the state of a review, and what every
+              part needs
+    diff      syringe-diff.el: the diff buffer
+    dots      syringe-dots.el: the dots, the conversations behind them,
+              finding a line again
+    chat      syringe-chat.el and syringe-popup.el: the conversation
+              buffer and the popup that shows it
+    robot     syringe-robot.el: what the robot is told and what is done
+              with its answers
+    engine    syringe-engine.el: the three functions that run the robot
+    reviews   syringe-reviews.el: saving reviews and opening them again
 
-What makes the file a package that can be installed, its headers and
-its autoload cookies, is `package`.
+`syringe.el` loads the parts and has the commands that open a review.
+It is `package`, as is what makes the files a package that can be
+installed: the headers and the autoload cookies.
+
+A part requires the parts that are loaded before it.  A function of a
+part that is loaded later is declared with `declare-function`.
 
 The other files are named by themselves: `build` for the Makefile and
 `tools`, `test`, `doc`, `gitignore`.
