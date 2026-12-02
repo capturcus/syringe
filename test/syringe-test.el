@@ -1719,5 +1719,151 @@ while :; do sleep 1; done
       (should-not (syringe--popup-open-p))
       (should-not (syringe--in-popup-p)))))
 
+;;;; The gh program
+
+;; These tests run the real functions that reach GitHub, on what gh
+;; would print or with a shell script in the place of gh.
+
+(ert-deftest syringe-test-github-parse ()
+  "What GitHub says of a pull request becomes comments and threads."
+  (let* ((comment (lambda (id author body state)
+                    `((id . ,id) (author (login . ,author)) (body . ,body)
+                      (createdAt . "2026-11-30T09:00:00Z") (state . ,state)
+                      (url . "u")
+                      (diffHunk . "@@ -1,3 +1,3 @@\n one\n-old\n+two\n three")
+                      (originalCommit (oid . "abc")))))
+         (review (lambda (id body state when)
+                   `((id . ,id) (author (login . "piodul")) (body . ,body)
+                     (state . ,state) (submittedAt . ,when) (url . "u"))))
+         (thread (lambda (id side resolved)
+                   `((id . ,id) (isResolved . ,resolved) (isOutdated . nil)
+                     (path . "a.c") (originalLine . 3)
+                     (originalStartLine . ,(and resolved 2))
+                     (diffSide . ,side)
+                     (subjectType . "LINE")
+                     (resolvedBy . ,(and resolved '((login . "anna"))))
+                     (comments
+                      (nodes ,(funcall comment "C1" "piodul" "Hm." "SUBMITTED")
+                             ,(funcall comment "C2" "me" "Mine." "PENDING"))))))
+         (page (lambda (threads)
+                 `((data
+                    (viewer (login . "me"))
+                    (repository
+                     (pullRequest
+                      (id . "P") (title . "T") (body . "B") (state . "OPEN")
+                      (url . "u") (headRefOid . "h") (baseRefOid . "b")
+                      (author (login . "anna"))
+                      (commits (nodes ((commit (oid . "h")
+                                               (messageHeadline . "s")))))
+                      (comments
+                       (nodes ((id . "G") (author) (body . "General.")
+                               (createdAt . "2026-11-30T10:00:00Z")
+                               (url . "u"))))
+                      (reviews
+                       (nodes ,(funcall review "R1" "Good." "APPROVED"
+                                        "2026-11-30T08:00:00Z")
+                              ,(funcall review "R2" "" "COMMENTED"
+                                        "2026-11-30T08:30:00Z")
+                              ,(funcall review "R3" "" "PENDING" nil)))
+                      (reviewThreads (nodes ,@threads))))))))
+         (pull (syringe-github--pull-request
+                (list (funcall page (list (funcall thread "T1" "RIGHT" nil)))
+                      (funcall page (list (funcall thread "T2" "LEFT" t))))))
+         (threads (plist-get pull :threads)))
+    (should (equal (plist-get pull :state) 'open))
+    (should (equal (plist-get pull :viewer) "me"))
+    (should (equal (plist-get pull :commits) '(("h" . "s"))))
+    ;; The pending review is yours; it is named and not listed.  A review
+    ;; without words, which a lone comment makes, is not listed either.
+    (should (equal (plist-get pull :review) "R3"))
+    (should (equal (mapcar #'syringe-comment-id (plist-get pull :comments))
+                   '("R1" "G")))
+    (should (equal (syringe-comment-state (car (plist-get pull :comments)))
+                   'approved))
+    (should (equal (syringe-comment-author (cadr (plist-get pull :comments)))
+                   "ghost"))
+    ;; The threads of every page.
+    (should (equal (mapcar #'syringe-thread-id threads) '("T1" "T2")))
+    (let ((right (car threads))
+          (left (cadr threads)))
+      ;; The line of a thread is the last one of the part of the diff,
+      ;; on the side of the thread.
+      (should (equal (syringe-thread-text right) "three"))
+      (should (equal (syringe-thread-above right) '("two" "one")))
+      (should (equal (syringe-thread-text left) "three"))
+      (should (equal (syringe-thread-above left) '("old" "one")))
+      (should (equal (syringe-thread-line right) 3))
+      (should-not (syringe-thread-start right))
+      (should (equal (syringe-thread-start left) 2))
+      (should (equal (syringe-thread-commit right) "abc"))
+      (should-not (syringe-thread-resolved right))
+      (should (equal (syringe-thread-resolved left) "anna"))
+      (should (equal (mapcar #'syringe-comment-state
+                             (syringe-thread-comments right))
+                     '(submitted pending))))))
+
+(ert-deftest syringe-test-github-load ()
+  "A pull request is loaded whole, also a list of which GitHub gives a page."
+  (ert-with-temp-directory directory
+    (let* ((syringe-gh-program (expand-file-name "gh" directory))
+           (list (lambda (more &rest items)
+                   `((pageInfo (hasNextPage . ,(or more :false))
+                               (endCursor . "CURSOR"))
+                     (nodes . ,(vconcat items)))))
+           (review (lambda (id)
+                     `((id . ,id) (author (login . "piodul")) (body . "Good.")
+                       (state . "APPROVED")
+                       (submittedAt . ,(concat "2026-11-30T0" id)) (url . "u"))))
+           (result nil))
+      (write-region
+       (json-serialize
+        `[((data
+            (viewer (login . "me"))
+            (repository
+             (pullRequest
+              (reviewThreads . ,(funcall list nil))
+              (id . "PULL") (title . "T") (body . "B") (state . "OPEN")
+              (url . "u") (headRefOid . "h") (baseRefOid . "b")
+              (author (login . "anna"))
+              (commits . ,(funcall list nil))
+              (comments . ,(funcall list nil))
+              (reviews . ,(funcall list t (funcall review "1")))))))])
+       nil (expand-file-name "main.json" directory) nil 'silent)
+      (write-region
+       (json-serialize
+        `[((data (node (reviews . ,(funcall list t (funcall review "2"))))))
+          ((data (node (reviews . ,(funcall list nil (funcall review "3"))))))])
+       nil (expand-file-name "rest.json" directory) nil 'silent)
+      (write-region "#!/bin/sh
+case \"$*\" in
+  *'node(id'*) printf '%s\\n' \"$@\" > arguments; cat rest.json;;
+  *) cat main.json;;
+esac
+"
+                    nil syringe-gh-program nil 'silent)
+      (set-file-modes syringe-gh-program #o700)
+      (let ((process (syringe-github-load
+                      directory 7
+                      (lambda (ok pull) (setq result (list ok pull))))))
+        (with-timeout (30 (error "The pull request has not arrived"))
+          (while (not result)
+            (accept-process-output process 0.1))))
+      (should (car result))
+      ;; The reviews of the first page and of the two pages after it.
+      (should (equal (mapcar #'syringe-comment-id
+                             (plist-get (cadr result) :comments))
+                     '("1" "2" "3")))
+      ;; The rest was asked of the pull request, after the first page.
+      (should (equal (split-string (with-temp-buffer
+                                     (insert-file-contents
+                                      (expand-file-name "arguments" directory))
+                                     (buffer-string))
+                                   "\n" t)
+                     '("api" "graphql" "--paginate" "--slurp"
+                       "-f" "id=PULL" "-f" "endCursor=CURSOR"
+                       "-f" "query=query($id:ID!,$endCursor:String){node(id:$id)\
+{... on PullRequest{reviews(first:100,after:$endCursor){pageInfo{hasNextPage \
+endCursor} nodes{id author{login} body state submittedAt url}}}}}"))))))
+
 (provide 'syringe-test)
 ;;; syringe-test.el ends here

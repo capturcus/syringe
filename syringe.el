@@ -83,6 +83,7 @@
 
 (require 'syringe-core)
 (require 'syringe-engine)
+(require 'syringe-gh)
 (require 'syringe-popup)
 (require 'syringe-dots)
 (require 'syringe-chat)

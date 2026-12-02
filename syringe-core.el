@@ -96,6 +96,45 @@ Each is (CONVERSATION . TEXT).")
 (defconst syringe--diff-buffer "*syringe-diff*"
   "Name of the buffer that shows the diff under review.")
 
+;;;; Its pull request
+
+(cl-defstruct (syringe-comment
+               (:constructor syringe--comment-create)
+               (:copier nil))
+  "A comment of a pull request.
+It is a comment in a review thread, a general comment, or the summary
+of a review."
+  id               ; GitHub's name for it, a string
+  author           ; the login of who wrote it
+  body             ; its text
+  time             ; when it was written, as GitHub prints times
+  ;; `pending' or `submitted' in a thread, the verdict of a review, and
+  ;; nil for a general comment.
+  state
+  url)             ; its page on GitHub
+
+(cl-defstruct (syringe-thread
+               (:constructor syringe--thread-create)
+               (:copier nil))
+  "A review thread: the comments about one line, or about one file."
+  ;; GitHub's name for it, a string.  A draft, which GitHub does not
+  ;; have yet, has a name that is made up here.
+  id
+  path             ; the file, relative to the root
+  side             ; `left' for a removed line, else `right'
+  ;; The number of the line when the thread was started, or nil for a
+  ;; thread about the whole file.  A thread about several lines sits
+  ;; under the last of them, and this is that one.
+  line
+  start            ; the number of the first of several lines, or nil
+  text             ; the line itself
+  above            ; the lines above it, the nearest first
+  hunk             ; the part of the diff that GitHub keeps with it
+  commit           ; the commit that the thread was started on
+  resolved         ; the login of who resolved it, or nil
+  outdated         ; non-nil when GitHub calls it outdated
+  comments)        ; its comments, the oldest first
+
 ;;;; Git and files
 
 (defun syringe--git (root &rest args)
