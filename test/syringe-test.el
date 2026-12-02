@@ -2103,6 +2103,28 @@ See `syringe-test-call-with-pull-request'."
   (with-current-buffer syringe--diff-buffer
     (syringe-github-refresh)))
 
+(ert-deftest syringe-test-map-line ()
+  "A line is counted on the other side of a diff; a changed line lands near."
+  (syringe-test-with-repository
+    (let ((syringe--root syringe-test-root))
+      ;; The second commit rewords line 10 and removes line 40.
+      (should (equal (syringe--map-line "src/main.rs" 9 "HEAD~1" "HEAD") '(9)))
+      (should (equal (syringe--map-line "src/main.rs" 39 "HEAD~1" "HEAD")
+                     '(39)))
+      (should (equal (syringe--map-line "src/main.rs" 41 "HEAD~1" "HEAD")
+                     '(40)))
+      ;; A reworded line lands on the line that came in its place, and
+      ;; a removed line on the line before the place.
+      (should (equal (syringe--map-line "src/main.rs" 10 "HEAD~1" "HEAD")
+                     '(10 . t)))
+      (should (equal (syringe--map-line "src/main.rs" 40 "HEAD~1" "HEAD")
+                     '(39 . t)))
+      ;; A line that is added does not change the line it comes after.
+      (should (equal (syringe--map-line "src/main.rs" 39 "HEAD" "HEAD~1")
+                     '(39)))
+      (should (equal (syringe--map-line "src/main.rs" 40 "HEAD" "HEAD~1")
+                     '(41))))))
+
 (ert-deftest syringe-test-pull-request-found ()
   "A review shows the pull request of its commit, with a line above the diff."
   (syringe-test-with-pull-request
@@ -2450,6 +2472,227 @@ alt=\"High severity\" width=\"62\"></picture> [Pin it](https://example.com/1)\n\
       (syringe-open-thread)
       (should-not (syringe--folded-p (funcall thread)))
       (syringe-open-thread))))
+
+(ert-deftest syringe-test-reply ()
+  "A reply is typed in the thread and saved as a pending comment."
+  (syringe-test-with-pull-request
+    (syringe-test-start)
+    (syringe-test-in-code "src/main.rs" 10)
+    (syringe-open-thread)
+    ;; Nothing is typed yet.
+    (goto-char (point-max))
+    (should-error (syringe-github-save) :type 'user-error)
+    ;; Point does not stay on the prompt.
+    (forward-line -1)
+    (syringe--github-after-command)
+    (should (equal (buffer-substring-no-properties (pos-bol) (point)) "> "))
+    (insert "Two\nlines.")
+    ;; The frame grows with what is typed.
+    (syringe--arrange-threads)
+    (should (equal (frame-height) 6))
+    (syringe-github-save)
+    ;; A pending review is started for the first pending comment.
+    (should (equal (reverse syringe-test-wrote)
+                   `((find ,(plist-get syringe-test-pull :head))
+                     (start-review "PULL")
+                     (reply "REVIEW" "T1" "Two\nlines."))))
+    (should (string-suffix-p "me  1 day ago  pending\n  Two\n  lines.\n> \n"
+                             (syringe-test-text)))
+    (should (equal (length (syringe--pending-comments)) 1))
+    ;; Going into the thread, the cursor came to its first comment.
+    (should (string-search "(6 unseen, 1 pending)" (syringe-test-diff)))
+    ;; The second one goes to the same review.
+    (goto-char (point-max))
+    (forward-line -1)
+    (syringe--github-after-command)
+    (insert "More.")
+    (syringe-github-save)
+    (should (equal (car syringe-test-wrote) '(reply "REVIEW" "T1" "More.")))
+    (syringe-open-thread)
+    ;; In the view, the input line is under each thread.
+    (syringe-pull-request)
+    (syringe--go-to-input (syringe-test-find-thread "T2"))
+    (insert "From the view.")
+    (syringe-github-save)
+    (should (equal (car syringe-test-wrote)
+                   '(reply "REVIEW" "T2" "From the view.")))
+    (should (string-search "  From the view.\n> \n" (syringe-test-text)))))
+
+(ert-deftest syringe-test-new-comment ()
+  "A new comment starts a thread under its line, on GitHub once it is saved."
+  (syringe-test-with-pull-request
+    (syringe-test-start)
+    (syringe-test-in-code "src/main.rs" 30)
+    ;; A thread that is left with nothing typed is given up.
+    (syringe-add-comment)
+    (should (equal (syringe-test-text) "> \n"))
+    (syringe-open-thread)
+    (should-not syringe--drafts)
+    (should (equal (syringe-test-threads (syringe-test-main))
+                   '((10 "T1") (20 "T2"))))
+    ;; GitHub counts the line in the newest commit: there the file has
+    ;; a line more above line 30 than the file has here.
+    (syringe-test-edit-main (lambda ()
+                              (goto-char (point-min))
+                              (kill-whole-line)))
+    (goto-char (syringe--line-start 28))
+    (syringe-add-comment)
+    (insert "Why?")
+    (syringe-github-save)
+    (should (equal (car syringe-test-wrote)
+                   '(add-thread "REVIEW" "src/main.rs" 30 right "Why?")))
+    (should-not syringe--drafts)
+    (should (eq (selected-frame) (syringe--main-frame)))
+    (should (equal (syringe-test-threads (syringe-test-main))
+                   '((9 "T1") (19 "T2") (29 "T-NEW1"))))
+    ;; A removed line is counted in the code that the pull request
+    ;; started from.
+    (syringe-test-in-diff (concat "-" (syringe-test-line 40)))
+    (syringe-add-comment)
+    (insert "Gone?")
+    (syringe-github-save)
+    (should (equal (car syringe-test-wrote)
+                   '(add-thread "REVIEW" "src/main.rs" 40 left "Gone?")))))
+
+(ert-deftest syringe-test-comment-refused ()
+  "Whether a line can take a comment is said before anything is typed."
+  (syringe-test-with-pull-request
+    (syringe-test-start)
+    (syringe-test-in-code "src/main.rs" 30)
+    ;; The file is not saved.
+    (end-of-line)
+    (insert " // edited")
+    (should (string-match-p "\\`Save src/main.rs first"
+                            (cadr (should-error (syringe-add-comment)
+                                                :type 'user-error))))
+    ;; The line is not committed.
+    (save-buffer)
+    (should (string-match-p "\\`This line is not committed"
+                            (cadr (should-error (syringe-add-comment)
+                                                :type 'user-error))))
+    (should-not syringe--drafts)
+    (should-not (assq 'add-thread syringe-test-wrote))
+    ;; A line that is committed can still take one.
+    (goto-char (syringe--line-start 19))
+    (syringe-add-comment)
+    (insert "Twenty.")
+    ;; GitHub may still refuse the line.  The text stays, and the
+    ;; comment can go on the whole file.
+    (setq syringe-test-refuse "the line must be part of the diff"
+          syringe-test-yes nil)
+    (should (equal (cadr (should-error (syringe-github-save)))
+                   "GitHub refused: the line must be part of the diff"))
+    (should (string-match-p "the line must be part of the diff.*\
+Comment on the whole file instead"
+                            (car syringe-test-asked)))
+    (should (equal (syringe-test-text) "> Twenty.\n"))
+    (setq syringe-test-yes t)
+    (syringe-github-save)
+    (should (equal (car syringe-test-wrote)
+                   '(add-thread "REVIEW" "src/main.rs" nil nil "Twenty.")))
+    ;; A review of what is not committed takes no comments at all.
+    (syringe-start syringe-test-root)
+    (syringe-test-in-code "src/main.rs" 20)
+    (should (string-match-p "this review is of changes that are not committed"
+                            (cadr (should-error (syringe-add-comment)
+                                                :type 'user-error))))))
+
+(ert-deftest syringe-test-comment-outdated ()
+  "A comment on a line that a later commit changed goes where the line went."
+  (syringe-test-with-pull-request
+    ;; The pull request gets a third commit, which rewords line 30.  The
+    ;; second commit is checked out and reviewed.
+    (let ((second (plist-get syringe-test-pull :head)))
+      (syringe-test-write "src/main.rs"
+                          (string-replace
+                           (syringe-test-line 30) (syringe-test-line 30 "later")
+                           (syringe-test-git "show" "HEAD:src/main.rs")))
+      (syringe-test-git "commit" "-q" "-a" "-m" "three")
+      (plist-put syringe-test-pull :head
+                 (string-trim (syringe-test-git "rev-parse" "HEAD")))
+      (syringe-test-git "checkout" "-q" "--detach" second)
+      (syringe-test-start)
+      (syringe-test-in-code "src/main.rs" 30)
+      (syringe-add-comment)
+      ;; The thread says so from the start.
+      (should (equal (syringe-test-text) "outdated\n> \n"))
+      (insert "Why?")
+      (syringe-github-save)
+      (should (equal (car syringe-test-wrote)
+                     `(add-thread
+                       "REVIEW" "src/main.rs" 30 right
+                       ,(format "(Outdated: this is about a line of commit \
+%s: `%s`)\n\nWhy?"
+                                (substring second 0 7)
+                                (syringe-test-line 30))))))))
+
+(ert-deftest syringe-test-edit-delete-resolve ()
+  "A pending comment can be edited and deleted; a thread resolved and reopened."
+  (syringe-test-with-pull-request
+    (let ((thread (syringe-test-find-thread "T1")))
+      (setf (syringe-thread-comments thread)
+            (append (syringe-thread-comments thread)
+                    (list (syringe-test-comment "P1" "me" "Draft." 'pending)))))
+    (syringe-test-start)
+    (syringe-test-in-code "src/main.rs" 10)
+    (syringe-open-thread)
+    ;; Only a pending comment of yours.
+    (goto-char (point-min))
+    (should-error (syringe-edit-comment) :type 'user-error)
+    (should-error (syringe-delete-comment) :type 'user-error)
+    (search-forward "Draft.")
+    (syringe-edit-comment)
+    (should (string-suffix-p "edit> Draft.\n" (syringe-test-text)))
+    (insert " Better.")
+    (syringe-github-save)
+    (should (equal (car syringe-test-wrote) '(edit "P1" "Draft. Better.")))
+    (should (string-suffix-p "  Draft. Better.\n> \n" (syringe-test-text)))
+    ;; Calling it again gives the change up.
+    (goto-char (point-min))
+    (search-forward "Draft.")
+    (syringe-edit-comment)
+    (syringe-edit-comment)
+    (should (string-suffix-p "  Draft. Better.\n> \n" (syringe-test-text)))
+    (goto-char (point-min))
+    (search-forward "Draft.")
+    (syringe-delete-comment)
+    (should (equal (car syringe-test-wrote) '(delete "P1")))
+    (should-not (string-search "Draft." (syringe-test-text)))
+    ;; Resolving works from the line above the thread too, and is no
+    ;; news, nor is reopening.
+    (syringe-open-thread)
+    (syringe-mark-all-seen)
+    (syringe-resolve-thread)
+    (should (equal (car syringe-test-wrote) '(resolve "T1" t)))
+    (syringe-resolve-thread)
+    (should (equal (car syringe-test-wrote) '(resolve "T1" nil)))
+    (should-not syringe--changes)))
+
+(ert-deftest syringe-test-submit ()
+  "The pending comments are submitted as one review, after a last question."
+  (syringe-test-with-pull-request
+    (let ((thread (syringe-test-find-thread "T1")))
+      (setf (syringe-thread-comments thread)
+            (append (syringe-thread-comments thread)
+                    (list (syringe-test-comment "P1" "me" "Draft." 'pending))))
+      (plist-put syringe-test-pull :review "REVIEW"))
+    (syringe-test-start)
+    (cl-letf (((symbol-function 'syringe--read-summary)
+               (lambda () "All in all.")))
+      (syringe-pending-comments)
+      ;; The view of the pending comments has their threads only.
+      (should (string-search "Draft." (syringe-test-text)))
+      (should-not (string-search "And twenty?" (syringe-test-text)))
+      (setq syringe-test-yes nil)
+      (syringe-test-choose "request changes" #'syringe-submit-review)
+      (should (equal (car syringe-test-asked)
+                     "Submit 1 comment as \"request changes\"? "))
+      (should-not (assq 'submit syringe-test-wrote))
+      (setq syringe-test-yes t)
+      (syringe-test-choose "approve" #'syringe-submit-review)
+      (should (equal (car syringe-test-wrote)
+                     '(submit "PULL" "REVIEW" approve "All in all.")))
+      (should-not (syringe--pending-comments)))))
 
 (ert-deftest syringe-test-view ()
   "The view shows the whole pull request, in the order of the code."
