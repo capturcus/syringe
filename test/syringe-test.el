@@ -2147,5 +2147,207 @@ See `syringe-test-call-with-pull-request'."
     (should-not syringe--pull-number)
     (should-not (assq 'find syringe-test-wrote))))
 
+(ert-deftest syringe-test-threads-under-lines ()
+  "A thread sits under its line, wherever the checked-out code has the line."
+  (syringe-test-with-pull-request
+    (plist-put syringe-test-pull :threads
+               (append (plist-get syringe-test-pull :threads)
+                       (list (syringe-test-thread
+                              "T5" 10 (syringe-test-line 10 "CHANGED ten")
+                              (list (syringe-test-comment "C6" "bob" "Too.")))
+                             (syringe-test-thread
+                              "T6" nil nil
+                              (list (syringe-test-comment "C7" "bob" "File."))))))
+    (syringe-test-start)
+    (syringe-test-in-code "src/main.rs" 1)
+    ;; In the code: the thread on the reworded line, with the second
+    ;; thread on that line after it, and the thread on a line that the
+    ;; commit did not touch.  The thread about the file is on its first
+    ;; line.  The removed line and the line that is nowhere are missing.
+    (should (equal (syringe-test-threads (syringe-test-main))
+                   '((1 "T6") (10 "T1" "T5") (20 "T2"))))
+    ;; In the diff: the lines that it has, the removed one too.
+    (with-current-buffer syringe--diff-buffer
+      (should (equal (mapcar (lambda (place)
+                               (save-excursion
+                                 (goto-char (syringe--line-start
+                                             (1- (car place))))
+                                 (cons (buffer-substring-no-properties
+                                        (pos-bol) (pos-eol))
+                                       (cdr place))))
+                             (syringe-test-threads (current-buffer)))
+                     `(("+++ b/src/main.rs" "T6")
+                       (,(concat "+" (syringe-test-line 10 "CHANGED ten"))
+                        "T1" "T5")
+                       (,(concat "-" (syringe-test-line 40)) "T3")))))
+    ;; A thread follows its line when the file changes.
+    (syringe-test-edit-main (lambda ()
+                              (goto-char (point-min))
+                              (insert "// new\n")))
+    (should (equal (syringe-test-threads (syringe-test-main))
+                   '((1 "T6") (11 "T1" "T5") (21 "T2"))))))
+
+(ert-deftest syringe-test-thread-frames ()
+  "A thread is shown in a frame over the blank lines under its line."
+  (syringe-test-with-pull-request
+    (syringe-test-start)
+    (syringe-test-in-code "src/main.rs" 1)
+    (syringe--arrange-threads)
+    (let* ((window (selected-window))
+           (top (nth 1 (window-body-edges window)))
+           (left (nth 0 (window-body-edges window)))
+           (frame (syringe-test-thread-frame "T1"))
+           (overlay (car (with-current-buffer (syringe-test-main)
+                           (syringe--thread-overlays)))))
+      ;; Two comments of two lines each and the input line, and a line
+      ;; above and below for the border.
+      (should (equal (overlay-get overlay 'after-string)
+                     (make-string 7 ?\n)))
+      (should (equal (frame-height frame) 5))
+      ;; Line 10 is the tenth line of the window; the border is under
+      ;; it and the frame under the border.
+      (should (equal (frame-parameter frame 'top) (+ top 11)))
+      (should (equal (frame-parameter frame 'left) (1+ left)))
+      (should (equal (frame-width frame) (- (window-body-width window) 2)))
+      (should (equal (with-current-buffer (window-buffer
+                                           (frame-root-window frame))
+                       (syringe-test-text))
+                     "piodul  1 day ago  new thread\n  Why ten?\n\
+anna  1 day ago  new reply\n  Because.\n> \n"))
+      ;; The thread on line 20 comes after seven more lines.
+      (should (equal (frame-parameter (syringe-test-thread-frame "T2") 'top)
+                     (+ top 28)))
+      ;; A folded thread is one line, and has no frame.
+      (goto-char (syringe--line-start 9))
+      (syringe-fold-thread)
+      (should-not (syringe-test-thread-frame "T1"))
+      (should (string-match-p "\\`  ▸ piodul  open  2 comments  Why ten\\?\n\\'"
+                              (overlay-get overlay 'after-string)))
+      (should (equal (frame-parameter (syringe-test-thread-frame "T2") 'top)
+                     (+ top 22)))
+      ;; A thread whose line is out of sight has no frame on the screen.
+      (goto-char (point-max))
+      (recenter -1)
+      (syringe--arrange-threads)
+      (should-not (syringe-test-thread-frame "T2")))))
+
+(ert-deftest syringe-test-thread-range ()
+  "A thread about several lines names them."
+  (let ((thread (syringe-test-thread
+                 "T" 10 "x" (list (syringe-test-comment "C" "bob" "Hm."))
+                 :start 8)))
+    (should (equal (syringe--thread-title thread) "src/main.rs:8-10"))
+    (with-temp-buffer
+      (let ((inhibit-read-only t))
+        (syringe--insert-thread thread nil nil))
+      (should (string-prefix-p "about lines 8 to 10\nbob  1 day ago\n  Hm.\n"
+                               (syringe-test-text))))))
+
+(ert-deftest syringe-test-comment-html ()
+  "A comment is shown without its HTML; its Markdown and its code stay."
+  (pcase-dolist
+      (`(,written . ,shown)
+       '(;; What a tool that reviews writes.
+         ("<!-- for the tool -->\n<details open>\n\
+<summary><strong>Two issues</strong></summary>\n\n\
+- <picture><source media=\"(prefers-color-scheme: dark)\" \
+srcset=\"https://example.com/dark.svg\"><img src=\"https://example.com/l.png\" \
+alt=\"High severity\" width=\"62\"></picture> [Pin it](https://example.com/1)\n\
+</details>\n\n<sub>Effort: low</sub>"
+          . "**Two issues**\n\n- High severity [Pin it](https://example.com/1)\
+\n\nEffort: low")
+         ;; Code is left alone, in a line and in a block.
+         ("a `<b>` c <b>d</b>" . "a `<b>` c **d**")
+         ("```c\nvector<int> v; <br>\n\n\n\nx\n```\n<p>after</p>"
+          . "```c\nvector<int> v; <br>\n\n\n\nx\n```\nafter")
+         ("a stray ` backquote, <i>then</i> HTML"
+          . "a stray ` backquote, *then* HTML")
+         ;; Only what is HTML goes.
+         ("Vec<U> and Option<T>, a &lt; b &amp;&amp; c &amp;lt; d"
+          . "Vec<U> and Option<T>, a < b && c &lt; d")
+         ("see <a href=\"https://example.com/p\">the page</a><br>next"
+          . "see [the page](https://example.com/p)\nnext")
+         ("<ul>\n<li>one</li>\n<li>two</li>\n</ul>" . "- one\n- two")
+         ("<!-- run `make check` first -->Done." . "Done.")
+         ;; Line ends and spaces that cannot be seen.
+         ("one  \r\ntwo `src/\u200bmain.rs`\r\n\r\n\r\n\r\nthree\r\n"
+          . "one\ntwo `src/main.rs`\n\nthree")
+         ("Plain." . "Plain.")
+         ("" . "")))
+    (should (equal (syringe--shown-text written) shown)))
+  ;; A thread is drawn with what is shown, and so is its folded line.
+  (let ((thread (syringe-test-thread
+                 "T" 10 "x"
+                 (list (syringe-test-comment "C" "bob" "<b>Hm.</b>\r\nTwo.")))))
+    (with-temp-buffer
+      (let ((inhibit-read-only t))
+        (syringe--insert-thread thread nil nil))
+      (should (string-prefix-p "bob  1 day ago\n  **Hm.**\n  Two.\n"
+                               (syringe-test-text))))
+    (should (string-suffix-p "1 comment  **Hm.** Two."
+                             (syringe--folded-line thread)))))
+
+(ert-deftest syringe-test-open-thread ()
+  "The cursor goes into the thread under a line and comes back."
+  (syringe-test-with-pull-request
+    (syringe-test-start)
+    (syringe-test-in-code "src/main.rs" 5)
+    (should-error (syringe-open-thread) :type 'user-error)
+    (goto-char (syringe--line-start 9))
+    (syringe-open-thread)
+    (should (eq (selected-frame) (syringe-test-thread-frame "T1")))
+    (should (equal (syringe-thread-id syringe--thread) "T1"))
+    ;; It is on the first news.
+    (should (equal (line-number-at-pos) 1))
+    (syringe-open-thread)
+    (should (eq (selected-frame) (syringe--main-frame)))
+    (should (equal (line-number-at-pos nil t) 10))
+    ;; A thread without news is entered at its input line.
+    (syringe-mark-all-seen)
+    (syringe-open-thread)
+    (should (equal (syringe--input)
+                   (list syringe--thread (point) (point))))
+    (syringe-open-thread)))
+
+(ert-deftest syringe-test-typing-in-thread ()
+  "The cursor stays in a thread while its frame grows with what is typed."
+  (syringe-test-with-pull-request
+    ;; One thread in one window: no other frame of a thread is around.
+    (plist-put syringe-test-pull :threads
+               (list (syringe-test-find-thread "T2")))
+    (syringe-test-start)
+    (syringe-test-in-code "src/main.rs" 20)
+    (delete-other-windows)
+    (syringe-open-thread)
+    (let ((frame (selected-frame)))
+      (should (eq frame (syringe-test-thread-frame "T2")))
+      (goto-char (point-max))
+      (forward-line -1)
+      (syringe--github-after-command)
+      (insert "One\ntwo\nthree")
+      (syringe--arrange-threads)
+      (should (eq (selected-frame) frame))
+      (should (equal (frame-height frame) 5))
+      (should (syringe--input)))))
+
+(ert-deftest syringe-test-next-thread ()
+  "The keys for threads go from thread to thread and skip the resolved ones."
+  (syringe-test-with-pull-request
+    (setf (syringe-thread-resolved (syringe-test-find-thread "T2")) "anna")
+    (plist-put syringe-test-pull :threads
+               (append (plist-get syringe-test-pull :threads)
+                       (list (syringe-test-thread
+                              "T5" 50 (syringe-test-line 51)
+                              (list (syringe-test-comment "C6" "bob" "Fifty."))))))
+    (syringe-test-start)
+    (syringe-test-in-code "src/main.rs" 1)
+    (syringe-next-thread)
+    (should (equal (line-number-at-pos nil t) 10))
+    (syringe-next-thread)
+    (should (equal (line-number-at-pos nil t) 50))
+    (should-error (syringe-next-thread) :type 'user-error)
+    (syringe-previous-thread)
+    (should (equal (line-number-at-pos nil t) 10))))
+
 (provide 'syringe-test)
 ;;; syringe-test.el ends here
