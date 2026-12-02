@@ -60,7 +60,7 @@ review, not to the running one."
 
 ;; This part decides what to tell the robot and what to do with its
 ;; answers.  It reaches the robot only through the three functions of
-;; the engine, at the end of this file.
+;; the engine, in syringe-engine.el.
 
 (defun syringe--start-session ()
   "Start the robot session that reads the diff; see `syringe--session'."

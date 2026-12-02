@@ -12,7 +12,7 @@
 
 ;;;; The engine: GitHub Copilot CLI
 
-;; Everything above reaches the robot through three functions only:
+;; The rest of syringe reaches the robot through three functions only:
 ;;
 ;;   (syringe-engine-new-session)
 ;;       Return a new session.  A session is a string that names one
