@@ -16,9 +16,10 @@
 (require 'syringe-github)
 
 ;; These are defined in parts that are loaded after this one.
-(declare-function syringe--insert-view "syringe-view" ())
+(declare-function syringe--insert-view "syringe-view" (typed))
 (declare-function syringe-github-quit "syringe-view" ())
 (declare-function syringe-github-refresh "syringe-view" ())
+(declare-function syringe-github-save "syringe-comments" ())
 (declare-function syringe-github-visit "syringe-view" ())
 
 (defface syringe-thread-author '((t :weight bold))
@@ -46,7 +47,8 @@
 ;; A thread is drawn in a buffer of its own, which a small window under
 ;; the line of the thread shows.  The view of the pull request is one
 ;; buffer with everything, each thread drawn in the same way.  All of
-;; the text is read-only.
+;; the text is read-only but for the input line of each thread: a
+;; prompt, then what you type, up to a line end that cannot be changed.
 
 (defvar-keymap syringe-github-text-map
   :doc "Keys on the text of a thread or of the view that cannot be changed.
@@ -55,11 +57,17 @@ On the text that you type, these keys do what they do everywhere."
   "q" #'syringe-github-quit
   "g" #'syringe-github-refresh)
 
+(defvar-keymap syringe-github-mode-map
+  "C-c C-c" #'syringe-github-save)
+
 (define-derived-mode syringe-github-mode nil "Syringe-GitHub"
   "Major mode for what GitHub says about a pull request.
 It is the mode of the window of a thread and of the view of the pull
-request.  RET goes to the line of the thread in the code."
+request.  Type after a prompt and press \\[syringe-github-save] to
+save the text as a pending comment; RET starts a new line there.  On
+any other text, RET goes to the line of the thread in the code."
   (setq-local truncate-lines nil)
+  (buffer-enable-undo)
   (add-hook 'after-change-functions
             (lambda (&rest _) (setq syringe--rows nil)) nil t)
   (add-hook 'post-command-hook #'syringe--github-after-command nil t))
@@ -205,9 +213,11 @@ without news."
              (propertize (concat "  " line "\n") 'face face)
              properties))))
 
-(defun syringe--insert-thread (thread dim)
-  "Insert THREAD: its lines if several, its state and its comments.
-DIM non-nil means to dim the comments without news."
+(defun syringe--insert-thread (thread dim typed)
+  "Insert THREAD: its lines if several, its state, its comments, an input line.
+DIM non-nil means to dim the comments without news.  TYPED is what
+was typed after the prompts before, as (THREAD-ID . TEXT) pairs; the
+text for this thread is put after its prompt again."
   (let* ((id (syringe-thread-id thread))
          (face (syringe--thread-face thread))
          (changes (syringe--thread-changes thread))
@@ -246,47 +256,101 @@ DIM non-nil means to dim the comments without news."
        (seq-find (lambda (change)
                    (equal (plist-get change :id) (syringe-comment-id comment)))
                  changes)
-       dim))))
+       dim))
+    (syringe--insert "> "
+                     'face 'syringe-prompt
+                     'rear-nonsticky t
+                     'syringe-item id
+                     'syringe-thread thread
+                     'syringe-input thread)
+    (insert (or (cdr (assoc id typed)) ""))
+    ;; Not `syringe--insert': text can be typed in front of this line end.
+    (insert (propertize "\n" 'read-only t
+                        'syringe-item id
+                        'syringe-thread thread))))
+
+(defun syringe--input ()
+  "Return (THREAD START END) for the text that is typed where point is.
+START and END are the ends of the text after the prompt of THREAD.
+Return nil if point is not after a prompt."
+  (let ((start (point))
+        (end (point)))
+    (while (and (> start (point-min))
+                (not (get-text-property (1- start) 'read-only)))
+      (setq start (1- start)))
+    (while (and (< end (point-max))
+                (not (get-text-property end 'read-only)))
+      (setq end (1+ end)))
+    (when-let* (((> start (point-min)))
+                (thread (get-text-property (1- start) 'syringe-input)))
+      (list thread start end))))
+
+(defun syringe--typed ()
+  "Return what is typed after the prompts of this buffer.
+The value is a list of (THREAD-ID . TEXT)."
+  (save-excursion
+    (goto-char (point-min))
+    (let ((typed nil))
+      (while (text-property-search-forward 'syringe-input)
+        (pcase-let ((`(,thread ,start ,end) (syringe--input)))
+          (unless (= start end)
+            (push (cons (syringe-thread-id thread)
+                        (buffer-substring-no-properties start end))
+                  typed))))
+      typed)))
 
 (defun syringe--thread-here ()
   "Return the thread that point is in, or the first one under its line."
   (if (derived-mode-p 'syringe-github-mode)
-      (get-text-property (pos-bol) 'syringe-thread)
+      (or (get-text-property (pos-bol) 'syringe-thread)
+          (car (syringe--input)))
     (car (syringe--threads-at-line))))
 
 (defun syringe--place-at (position)
   "Return what tells POSITION of this buffer apart when it is drawn again.
-That is (ITEM LINE . COLUMN): the comment or thread that the line
+That is (THREAD-ID . OFFSET) in the text that is typed for a thread,
+and else (ITEM LINE . COLUMN): the comment or thread that the line
 belongs to, the number of the line among its lines, and the column."
   (save-excursion
     (goto-char position)
-    (let ((item (get-text-property (pos-bol) 'syringe-item))
-          (column (current-column))
-          (line 0))
-      (while (and (not (bobp))
-                  (equal item (get-text-property (pos-bol 0)
-                                                 'syringe-item)))
-        (forward-line -1)
-        (setq line (1+ line)))
-      (cons item (cons line column)))))
+    (pcase (syringe--input)
+      (`(,thread ,start ,_)
+       (cons (syringe-thread-id thread) (- position start)))
+      (_ (let ((item (get-text-property (pos-bol) 'syringe-item))
+               (column (current-column))
+               (line 0))
+           (while (and (not (bobp))
+                       (equal item (get-text-property (pos-bol 0)
+                                                      'syringe-item)))
+             (forward-line -1)
+             (setq line (1+ line)))
+           (cons item (cons line column)))))))
 
 (defun syringe--position-of (place)
   "Return the position of this buffer that PLACE tells; see `syringe--place-at'.
 If what PLACE names is gone, return the start of the buffer."
   (save-excursion
     (goto-char (point-min))
-    (pcase-let ((`(,item ,line . ,column) place))
-      (when-let* ((match (text-property-search-forward 'syringe-item item t)))
-        (goto-char (prop-match-beginning match))
-        (forward-line line)
-        (move-to-column column)))
+    (pcase place
+      (`(,item ,line . ,column)
+       (when-let* ((match (text-property-search-forward 'syringe-item item t)))
+         (goto-char (prop-match-beginning match))
+         (forward-line line)
+         (move-to-column column)))
+      (`(,id . ,offset)
+       (while (and (text-property-search-forward 'syringe-input)
+                   (not (equal id (syringe-thread-id
+                                   (car (syringe--input)))))))
+       (goto-char (min (+ (point) offset)
+                       (or (nth 2 (syringe--input)) (point))))))
     (point)))
 
 (defun syringe--redraw ()
   "Draw this buffer, a thread or the view, afresh.
-The place of point stays, in the buffer and in every window that
-shows it."
-  (let ((place (syringe--place-at (point)))
+What is typed after the prompts stays, and so does the place of point
+in the buffer and in every window that shows it."
+  (let ((typed (syringe--typed))
+        (place (syringe--place-at (point)))
         (places (mapcar (lambda (window)
                           (cons window
                                 (syringe--place-at (window-point window))))
@@ -294,17 +358,21 @@ shows it."
         (inhibit-read-only t))
     (erase-buffer)
     (if syringe--thread
-        (syringe--insert-thread syringe--thread nil)
-      (syringe--insert-view))
+        (syringe--insert-thread syringe--thread nil typed)
+      (syringe--insert-view typed))
     (goto-char (syringe--position-of place))
     (pcase-dolist (`(,window . ,place) places)
       (set-window-point window (syringe--position-of place)))))
 
 (defun syringe--github-after-command ()
   "Follow point in a thread or in the view; this runs after every command.
-The change that point has come to, if any, is noted as seen."
+Point does not stay on a prompt, where nothing can be typed: it goes
+to the text after the prompt.  The change that point has come to, if
+any, is noted as seen."
   ;; An error here would make Emacs drop this function from the hook.
   (with-demoted-errors "Syringe: %S"
+    (when (get-text-property (point) 'syringe-input)
+      (goto-char (next-single-property-change (point) 'syringe-input)))
     (syringe--see-at-point)))
 
 (defun syringe--see-at-point ()
@@ -629,10 +697,15 @@ frame is on the screen: what the minibuffer shows may need the place."
 
 (add-hook 'minibuffer-setup-hook #'syringe--arrange-threads)
 
+(defun syringe--go-to-input (thread)
+  "Move point to the end of what is typed for THREAD in this buffer."
+  (goto-char (syringe--position-of (cons (syringe-thread-id thread) 0)))
+  (goto-char (nth 2 (syringe--input))))
+
 (defun syringe--enter-thread (thread)
   "Put the cursor into the frame of THREAD, which is under the current line.
 A folded thread is unfolded first.  The cursor goes to the first
-news of the thread that you have not seen, or else to its start."
+news of the thread that you have not seen, or else to its input line."
   (let ((id (syringe-thread-id thread))
         (window (selected-window)))
     (when (syringe--folded-p thread)
@@ -656,11 +729,12 @@ news of the thread that you have not seen, or else to its start."
       (select-frame-set-input-focus frame)
       (select-window (frame-root-window frame))
       (goto-char (point-min))
-      (when-let* ((news (text-property-search-forward
-                         'syringe-change nil
-                         (lambda (_ change)
-                           (and change (not (plist-get change :seen)))))))
-        (goto-char (prop-match-beginning news)))
+      (if-let* ((news (text-property-search-forward
+                       'syringe-change nil
+                       (lambda (_ change)
+                         (and change (not (plist-get change :seen)))))))
+          (goto-char (prop-match-beginning news))
+        (syringe--go-to-input thread))
       (syringe--see-at-point))))
 
 (defun syringe--leave-thread ()

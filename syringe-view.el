@@ -63,12 +63,12 @@ and threads of the view go from one edge of its window to the other."
                (not (eql syringe--view-width (syringe--view-window-width))))
       (syringe--redraw))))
 
-(defun syringe--insert-view ()
+(defun syringe--insert-view (typed)
   "Insert the view of the pull request, as `syringe--filter' says.
 First comes what concerns the whole pull request, then the threads;
 see `syringe--view-threads'.  A line of = signs across the window
 stands before every comment that is in no thread and before every
-thread."
+thread.  TYPED is as for `syringe--insert-thread'."
   (setq syringe--view-width (syringe--view-window-width))
   (let* ((pull syringe--pull-request)
          (dim (eq syringe--filter 'unseen))
@@ -133,7 +133,7 @@ thread."
                                                (?- 'diff-removed)
                                                (_ 'diff-context)))
                            'syringe-item id 'syringe-thread thread))
-        (syringe--insert-thread thread dim)))))
+        (syringe--insert-thread thread dim typed)))))
 
 (defun syringe--show-view (filter)
   "Show the view of the pull request in the selected window, with FILTER.
