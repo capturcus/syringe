@@ -92,6 +92,12 @@ It goes away with the next key."
   "Face of the line about the pull request above the diff."
   :background "gold" :foreground "black" :weight bold :extend t)
 
+(syringe--face syringe-thread-folded
+  "Face of the one line that shows a folded thread under a line of code.
+Its background is behind the whole line.  The color of the letters
+comes from the state of the thread, or from `syringe-dim'."
+  :background "gray30" :extend t)
+
 (syringe--face syringe-thread-author
   "Face of the name of who wrote a comment of a pull request."
   :weight bold)

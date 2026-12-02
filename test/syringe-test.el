@@ -2243,8 +2243,14 @@ anna  1 day ago  new reply\n  Because.\n> \n"))
       (goto-char (syringe--line-start 9))
       (syringe-fold-thread)
       (should-not (syringe-test-thread-frame "T1"))
-      (should (string-match-p "\\`  ▸ piodul  open  2 comments  Why ten\\?\n\\'"
-                              (overlay-get overlay 'after-string)))
+      (let ((room (overlay-get overlay 'after-string)))
+        (should (string-match-p
+                 "\\`  ▸ piodul  open  2 comments  Why ten\\? *\n\\'" room))
+        ;; It goes from one edge of the window to the other, with a
+        ;; background of its own, and does not go on in the next line.
+        (should (= (length room) (1+ (window-max-chars-per-line window))))
+        (should (eq (get-text-property (1- (length room)) 'face room)
+                    'syringe-thread-folded)))
       (should (equal (frame-parameter (syringe-test-thread-frame "T2") 'top)
                      (+ top 22)))
       ;; A thread whose line is out of sight has no frame on the screen.
