@@ -2451,5 +2451,77 @@ alt=\"High severity\" width=\"62\"></picture> [Pin it](https://example.com/1)\n\
       (should-not (syringe--folded-p (funcall thread)))
       (syringe-open-thread))))
 
+(ert-deftest syringe-test-view ()
+  "The view shows the whole pull request, in the order of the code."
+  (syringe-test-with-pull-request
+    (plist-put syringe-test-pull :body "<!-- Say why. -->\r\n<b>Why.</b>")
+    (syringe-test-start)
+    (syringe-pull-request)
+    (let ((text (syringe-test-text)))
+      (should (string-prefix-p "Pull request #12: Rework\n" text))
+      ;; The description is shown without its HTML.
+      (should (string-search "\n\n**Why.**\n" text))
+      (should-not (string-search "Say why." text))
+      ;; A line across the window stands before every comment that is
+      ;; in no thread and before every thread, and nowhere else.
+      (let ((rule (concat "\n" (make-string (1- (window-body-width)) ?=) "\n")))
+        (should (equal (mapcar (lambda (part)
+                                 (car (split-string part "\n\\|  ")))
+                               (cdr (split-string text rule)))
+                       '("bob" "piodul" "src/main.rs:10" "src/main.rs:20"
+                         "src/main.rs:30" "src/main.rs:40 (removed)"))))
+      ;; What concerns the whole pull request comes first, then the
+      ;; threads by file and line; each has the part of the diff.
+      (should (equal (mapcar (lambda (words) (string-search words text))
+                             '("Why." "A general comment." "Fine." "Why ten?"
+                               "And twenty?" "Gone." "Why remove it?"))
+                     (sort (mapcar (lambda (words) (string-search words text))
+                                   '("Why." "A general comment." "Fine."
+                                     "Why ten?" "And twenty?" "Gone."
+                                     "Why remove it?"))
+                           #'<)))
+      (should (string-search (concat "src/main.rs:40 (removed)\n-"
+                                     (syringe-test-line 40))
+                             text)))
+    ;; RET goes to the line of a thread in the code.
+    (search-forward "And twenty?")
+    (syringe-github-visit)
+    (should (eq (current-buffer) (syringe-test-main)))
+    (should (equal (line-number-at-pos nil t) 20))
+    ;; A removed line is in the diff only.
+    (syringe-pull-request)
+    (goto-char (point-min))
+    (search-forward "Why remove it?")
+    (syringe-github-visit)
+    (should (equal (buffer-substring-no-properties (pos-bol) (pos-eol))
+                   (concat "-" (syringe-test-line 40))))
+    ;; The code that is checked out does not have the line.
+    (syringe-pull-request)
+    (goto-char (point-min))
+    (search-forward "Gone.")
+    (should (string-match-p
+             "started on commit c0ffee"
+             (cadr (should-error (syringe-github-visit) :type 'user-error))))
+    ;; The view of the unseen changes has what is news only.
+    (syringe-mark-all-seen)
+    (syringe-test-reload)
+    (let ((thread (syringe-test-find-thread "T2")))
+      (setf (syringe-thread-comments thread)
+            (append (syringe-thread-comments thread)
+                    (list (syringe-test-comment "C9" "bob" "Me too.")))))
+    (syringe-test-reload)
+    (syringe-unseen-changes)
+    (should (string-search "bob  1 day ago  new reply\n  Me too." (syringe-test-text)))
+    (should-not (string-search "Why ten?" (syringe-test-text)))
+    (should-not (string-search "A general comment." (syringe-test-text)))
+    ;; The list of threads goes to the code, or to the view.
+    (syringe-test-choose "src/main.rs:20" #'syringe-list-threads)
+    (should (eq (current-buffer) (syringe-test-main)))
+    (syringe-test-choose "src/main.rs:30" #'syringe-list-threads)
+    (should (equal (buffer-name) syringe--view-buffer))
+    (should (looking-at-p "=+\nsrc/main.rs:30\n"))
+    (syringe-github-quit)
+    (should-not (equal (buffer-name) syringe--view-buffer))))
+
 (provide 'syringe-test)
 ;;; syringe-test.el ends here
