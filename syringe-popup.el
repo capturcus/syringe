@@ -26,11 +26,13 @@ popup or in the frame of a thread."
 
 (defun syringe--window-role (window)
   "Return what WINDOW shows: `diff', `code', or nil.
-`code' is any ordinary window that does not show the diff."
+`code' is any ordinary window that shows neither the diff nor the
+view of the pull request."
   (cond ((equal (buffer-name (window-buffer window)) syringe--diff-buffer)
          'diff)
         ((or (window-dedicated-p window)
-             (window-parameter window 'window-side))
+             (window-parameter window 'window-side)
+             (equal (buffer-name (window-buffer window)) syringe--view-buffer))
          nil)
         (t 'code)))
 

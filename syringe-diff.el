@@ -20,6 +20,7 @@
 (declare-function syringe--put-threads "syringe-threads" ())
 (declare-function syringe--show-status "syringe-github" ())
 (declare-function syringe--shown-diff "syringe-github" ())
+(declare-function syringe-pull-request "syringe-view" ())
 
 (defcustom syringe-diff-visit-selects-code t
   "Non-nil means RET in the diff also moves the cursor to the code window.
@@ -163,17 +164,21 @@ is only in the diff is lost when the diff does not have the line."
 (defun syringe-diff-visit ()
   "Show the live code for the diff line at point in the code window.
 The line is found by its text, so this still works after the file
-has been edited."
+has been edited.  On the line about the pull request, show the pull
+request instead."
   (interactive)
-  (pcase-let* ((removed (save-excursion (beginning-of-line) (looking-at "-")))
-               (`(,buffer ,_ ,pos ,src . ,_)
-                (condition-case err
-                    (diff-find-source-location nil (not removed) t)
-                  ;; For example a line of a file that was deleted.
-                  (error (user-error "No live code for this line: %s"
-                                     (error-message-string err))))))
-    (syringe--show-code buffer (+ (car pos) (cdr src))
-                        syringe-diff-visit-selects-code)))
+  (if (get-text-property (pos-bol) 'syringe-status)
+      (syringe-pull-request)
+    (pcase-let* ((removed (save-excursion (beginning-of-line)
+                                          (looking-at "-")))
+                 (`(,buffer ,_ ,pos ,src . ,_)
+                  (condition-case err
+                      (diff-find-source-location nil (not removed) t)
+                    ;; For example a line of a file that was deleted.
+                    (error (user-error "No live code for this line: %s"
+                                       (error-message-string err))))))
+      (syringe--show-code buffer (+ (car pos) (cdr src))
+                          syringe-diff-visit-selects-code))))
 
 ;; In a read-only diff, RET comes from `diff-mode-shared-map', which wins
 ;; over the keymap of a major mode.  Hence the remap as well as RET.

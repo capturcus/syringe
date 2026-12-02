@@ -157,6 +157,9 @@ have seen since stays in the list, marked, until the next load.")
 (defvar syringe--folds nil
   "The threads that you folded or unfolded by hand, as (ID . FOLDED).")
 
+(defconst syringe--view-buffer "*syringe-pull-request*"
+  "Name of the buffer that shows the view of the pull request.")
+
 ;;;; Git and files
 
 (defun syringe--git (root &rest args)

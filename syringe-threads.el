@@ -15,6 +15,12 @@
 (require 'syringe-diff)
 (require 'syringe-github)
 
+;; These are defined in parts that are loaded after this one.
+(declare-function syringe--insert-view "syringe-view" ())
+(declare-function syringe-github-quit "syringe-view" ())
+(declare-function syringe-github-refresh "syringe-view" ())
+(declare-function syringe-github-visit "syringe-view" ())
+
 (defface syringe-thread-author '((t :weight bold))
   "Face of the name of who wrote a comment of a pull request."
   :group 'syringe)
@@ -38,11 +44,21 @@
 ;;;; GitHub: how a thread and the view are drawn
 
 ;; A thread is drawn in a buffer of its own, which a small window under
-;; the line of the thread shows.  All of the text is read-only.
+;; the line of the thread shows.  The view of the pull request is one
+;; buffer with everything, each thread drawn in the same way.  All of
+;; the text is read-only.
+
+(defvar-keymap syringe-github-text-map
+  :doc "Keys on the text of a thread or of the view that cannot be changed.
+On the text that you type, these keys do what they do everywhere."
+  "RET" #'syringe-github-visit
+  "q" #'syringe-github-quit
+  "g" #'syringe-github-refresh)
 
 (define-derived-mode syringe-github-mode nil "Syringe-GitHub"
   "Major mode for what GitHub says about a pull request.
-It is the mode of the window of a thread."
+It is the mode of the window of a thread and of the view of the pull
+request.  RET goes to the line of the thread in the code."
   (setq-local truncate-lines nil)
   (add-hook 'after-change-functions
             (lambda (&rest _) (setq syringe--rows nil)) nil t)
@@ -65,6 +81,7 @@ TIME is a time as GitHub prints it."
   (insert (apply #'propertize text
                  'read-only t
                  'front-sticky '(read-only)
+                 'keymap syringe-github-text-map
                  properties)))
 
 (defun syringe--thread-face (thread)
@@ -152,11 +169,13 @@ backquotes, is left alone."
       (syringe--strip-html prose (point-max)))
     (string-trim (buffer-string))))
 
-(defun syringe--insert-comment (comment thread change)
+(defun syringe--insert-comment (comment thread change dim)
   "Insert COMMENT: a line with its author, age and state, then its text.
 THREAD is its thread, or nil.  CHANGE is what is news about it, or
-nil; the line then says so."
-  (let* ((face (and thread (syringe--thread-face thread)))
+nil; the line then says so.  DIM non-nil means to dim a comment
+without news."
+  (let* ((face (cond ((and dim (not change)) 'shadow)
+                     (thread (syringe--thread-face thread))))
          (state (syringe-comment-state comment))
          (properties (list 'syringe-item (syringe-comment-id comment)
                            'syringe-comment comment
@@ -186,8 +205,9 @@ nil; the line then says so."
              (propertize (concat "  " line "\n") 'face face)
              properties))))
 
-(defun syringe--insert-thread (thread)
-  "Insert THREAD: its lines if several, its state and its comments."
+(defun syringe--insert-thread (thread dim)
+  "Insert THREAD: its lines if several, its state and its comments.
+DIM non-nil means to dim the comments without news."
   (let* ((id (syringe-thread-id thread))
          (face (syringe--thread-face thread))
          (changes (syringe--thread-changes thread))
@@ -225,7 +245,8 @@ nil; the line then says so."
        comment thread
        (seq-find (lambda (change)
                    (equal (plist-get change :id) (syringe-comment-id comment)))
-                 changes)))))
+                 changes)
+       dim))))
 
 (defun syringe--thread-here ()
   "Return the thread that point is in, or the first one under its line."
@@ -262,7 +283,7 @@ If what PLACE names is gone, return the start of the buffer."
     (point)))
 
 (defun syringe--redraw ()
-  "Draw this buffer, which shows a thread, afresh.
+  "Draw this buffer, a thread or the view, afresh.
 The place of point stays, in the buffer and in every window that
 shows it."
   (let ((place (syringe--place-at (point)))
@@ -272,7 +293,9 @@ shows it."
                         (get-buffer-window-list nil nil t)))
         (inhibit-read-only t))
     (erase-buffer)
-    (syringe--insert-thread syringe--thread)
+    (if syringe--thread
+        (syringe--insert-thread syringe--thread nil)
+      (syringe--insert-view))
     (goto-char (syringe--position-of place))
     (pcase-dolist (`(,window . ,place) places)
       (set-window-point window (syringe--position-of place)))))
@@ -654,6 +677,8 @@ go back to the line that it is under."
   (interactive)
   (cond (syringe--thread
          (syringe--leave-thread))
+        ((derived-mode-p 'syringe-github-mode)
+         (user-error "In the view, RET goes to the code of a thread"))
         (t
          (syringe--enter-thread
           (or (car (syringe--threads-at-line))
@@ -663,8 +688,9 @@ go back to the line that it is under."
   "Go to the next thread that is not resolved.
 With FORWARD nil, go to the one before.
 In the diff or in a file, go to the line that the thread is under.
-In the frame of a thread, go into the next thread under the same
-line, and after the last one go on from the line that they are under."
+In the view, go to the thread.  In the frame of a thread, go into
+the next thread under the same line, and after the last one go on
+from the line that they are under."
   (let ((open (lambda (thread) (not (syringe-thread-resolved thread)))))
     (cond (syringe--thread
            (let ((thread syringe--thread))
@@ -677,6 +703,29 @@ line, and after the last one go on from the line that they are under."
                (if next
                    (syringe--enter-thread next)
                  (syringe--step-thread forward)))))
+          ((derived-mode-p 'syringe-github-mode)
+           (let ((here (get-text-property (point) 'syringe-thread))
+                 (position (point))
+                 (found nil))
+             (while (and (not found)
+                         (setq position
+                               (if forward
+                                   (next-single-property-change
+                                    position 'syringe-thread)
+                                 (previous-single-property-change
+                                  position 'syringe-thread))))
+               (let ((thread (get-text-property
+                              (if forward position (max (1- position) 1))
+                              'syringe-thread)))
+                 (when (and thread (not (eq thread here)) (funcall open thread))
+                   (setq found thread))))
+             (unless found
+               (user-error "No more threads that are not resolved"))
+             (goto-char (prop-match-beginning
+                         (save-excursion
+                           (goto-char (point-min))
+                           (text-property-search-forward 'syringe-thread
+                                                         found #'eq))))))
           (t
            (let ((overlay (seq-find
                            (lambda (overlay)
@@ -721,7 +770,7 @@ stays so until the thread has news."
 
 (defun syringe--github-show ()
   "Draw everything that shows the pull request afresh.
-That is the buffers of the threads, the threads under
+That is the buffers of the threads and the view, the threads under
 their lines, and the line above the diff.  The buffer of a thread
 that is gone is killed."
   (dolist (buffer (syringe--github-buffers))

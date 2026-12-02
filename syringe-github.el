@@ -29,6 +29,9 @@
 (defvar-local syringe--thread nil
   "The thread that this buffer shows in a window of its own.")
 
+(defvar-local syringe--filter nil
+  "What the view of the pull request shows: nil, `pending' or `unseen'.")
+
 (defvar-local syringe--rows nil
   "How many lines this buffer takes in a window, as (WIDTH . LINES), or nil.")
 
@@ -53,6 +56,13 @@ THREAD is nil for a general comment and for the summary of a review."
   (cl-loop for (comment . nil) in (syringe--all-comments)
            when (eq (syringe-comment-state comment) 'pending)
            collect comment))
+
+(defun syringe--commit-name (commit)
+  "Return the short name and the subject of COMMIT of the pull request."
+  (format "%s %s"
+          (substring commit 0 (min 7 (length commit)))
+          (or (cdr (assoc commit (plist-get syringe--pull-request :commits)))
+              "(not a commit of the pull request any more)")))
 
 (defun syringe--thread-title (thread)
   "Return where THREAD is, such as \"src/main.c:42\".
