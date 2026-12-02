@@ -47,6 +47,18 @@
 ;; resize them, move buffers between them, close and reopen them.  The
 ;; popup is a child frame, which a terminal can show since Emacs 31.
 ;;
+;; A review can show the pull request on GitHub that its commit belongs
+;; to.  That needs the GitHub CLI, gh, signed in.  A review thread sits
+;; under its line, in the diff and in the live code, in a small window
+;; of its own.  The cursor skips the window; `syringe-open-thread' takes
+;; it in and back.  In there you read the comments, type a reply on the
+;; input line and save it with C-c C-c, and put dots on comments to ask
+;; the robot about them.  What you save is a pending comment: GitHub
+;; keeps it in your pending review, which only you see, until
+;; `syringe-submit-review'.  A view shows the whole pull request, your
+;; pending comments, or what has changed since you last looked.  The
+;; robot may read GitHub, and is told never to write there.
+;;
 ;; Commands.  None of them is bound to a key; bind them in your init file.
 ;;
 ;;   syringe-start              start a review of what has changed since a
@@ -59,16 +71,40 @@
 ;;   syringe-next-dot           jump to the next dot
 ;;   syringe-previous-dot       jump to the previous dot
 ;;   syringe-list-dots          choose a dot from a list and jump to it
-;;   syringe-next-link          in a conversation, go to the next link
-;;   syringe-previous-link      in a conversation, go to the previous link
+;;   syringe-next-link          in a conversation, a thread or the view, go
+;;                              to the next link
+;;   syringe-previous-link      go to the previous link
 ;;   syringe-chat-abort         in a conversation, stop the robot's work on
 ;;                              your last message
 ;;   syringe-restore            open a saved review
+;;
+;; For the pull request:
+;;
+;;   syringe-open-thread        go into the thread under this line, or
+;;                              come back from a thread
+;;   syringe-next-thread        go to the next thread that is not resolved
+;;   syringe-previous-thread    go to the previous one
+;;   syringe-list-threads       choose a thread from a list and go to it
+;;   syringe-fold-thread        fold a thread into one line, or unfold it
+;;   syringe-add-comment        start a comment on this line
+;;   syringe-edit-comment       change a pending comment of yours
+;;   syringe-delete-comment     delete a pending comment of yours
+;;   syringe-resolve-thread     resolve a thread, or reopen it
+;;   syringe-browse-thread      open a comment or a thread in the browser
+;;   syringe-pull-request       show the whole pull request in a view
+;;   syringe-pending-comments   show your pending comments in the view
+;;   syringe-unseen-changes     show what has changed since you last looked
+;;   syringe-mark-all-seen      note every change as seen
+;;   syringe-submit-review      submit your pending comments as one review
+;;   syringe-choose-pull-request
+;;                              show another pull request, or none
 ;;
 ;; A review is saved as you go, in the directory syringe inside the
 ;; repository's .git, so it is never committed.  A review belongs to
 ;; the commit that was checked out when it started: starting a review
 ;; on a commit that already has a saved review opens that one again.
+;; What is kept about a pull request is in the directory github next to
+;; the saved reviews.
 
 ;;; Code:
 
