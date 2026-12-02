@@ -159,7 +159,8 @@ to its line in the code, and q leaves the view."
 
 (defun syringe-pending-comments ()
   "Show your comments that are not submitted yet, each in its thread.
-This is the view of `syringe-pull-request' with only those threads."
+This is the view of `syringe-pull-request' with only those threads.
+`syringe-submit-review' submits them all."
   (interactive)
   (syringe--show-view 'pending))
 

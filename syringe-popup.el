@@ -113,6 +113,7 @@ is part of the height."
 
 (defun syringe--popup-fit ()
   "Make the popup as high as its conversation and put it half way down.
+The same goes for the summary of a review that is typed in the popup.
 The conversation is counted in lines as the popup shows them, so a
 long line that is wrapped counts as often as it is wrapped.  A
 conversation that needs more than `syringe-popup-max-height' gets
@@ -127,7 +128,8 @@ popup for a while, such as the list of Helm."
          (window (frame-root-window syringe--popup))
          (needed (and buffer
                       (with-current-buffer buffer
-                        (and (derived-mode-p 'syringe-chat-mode)
+                        (and (derived-mode-p '(syringe-chat-mode
+                                               syringe-summary-mode))
                              ;; One more for the header line.
                              (1+ (count-screen-lines nil nil nil window))))))
          (height (min (or needed most) most))

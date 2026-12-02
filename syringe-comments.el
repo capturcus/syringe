@@ -10,16 +10,18 @@
 
 (require 'syringe-core)
 (require 'syringe-gh)
+(require 'syringe-popup)
+(require 'syringe-chat)
 (require 'syringe-diff)
 (require 'syringe-github)
 (require 'syringe-threads)
 
 ;;;; GitHub: writing
 
-;; Nothing here reaches other people: a comment is saved in your
-;; pending review, which GitHub shows only to you.  Resolving a thread
-;; is the exception.  After everything that is written, the pull
-;; request is loaded again.
+;; Nothing here reaches other people before `syringe-submit-review':
+;; a comment is saved in your pending review, which GitHub shows only
+;; to you.  Resolving a thread is the exception.  After everything that
+;; is written, the pull request is loaded again.
 
 (defun syringe--pending-review ()
   "Return the name of your pending review, starting one if you have none."
@@ -201,8 +203,8 @@ line %d of the newest code and says that it is outdated."
 It becomes a reply in its thread, or the first comment of a thread
 that you started with `syringe-add-comment', or the new text of a comment
 that you are editing.  GitHub keeps it in your pending review, which
-only you see.  If GitHub refuses, the text stays where it is and the
-reason is shown."
+only you see, until `syringe-submit-review'.  If GitHub refuses, the
+text stays where it is and the reason is shown."
   (interactive)
   (pcase-let* ((`(,thread ,start ,end)
                 (or (syringe--input)
@@ -300,6 +302,58 @@ current line, and where there is no thread the pull request."
     (browse-url (if comment
                     (syringe-comment-url comment)
                   (plist-get syringe--pull-request :url)))))
+
+(defvar-keymap syringe-summary-mode-map
+  "C-c C-c" #'exit-recursive-edit)
+
+(define-derived-mode syringe-summary-mode nil "Syringe-Summary"
+  "Major mode for the summary of a review, which is typed in the popup.
+\\[exit-recursive-edit] goes on with what is typed, which may be
+nothing; \\[abort-recursive-edit] gives the review up."
+  (setq header-line-format
+        (substitute-command-keys
+         " The summary of your review.  \\[exit-recursive-edit] goes on, \
+\\[abort-recursive-edit] gives up.")
+        mode-line-format nil)
+  (add-hook 'post-command-hook #'syringe--chat-fit nil t))
+
+(defun syringe--read-summary ()
+  "Let the user type the summary of a review in the popup, and return it."
+  (let ((buffer (generate-new-buffer "*syringe-summary*")))
+    (unwind-protect
+        (progn
+          (with-current-buffer buffer
+            (syringe-summary-mode))
+          (syringe--popup-enter (syringe--popup-display buffer))
+          (recursive-edit)
+          (with-current-buffer buffer
+            (string-trim (buffer-string))))
+      (syringe--popup-hide)
+      (kill-buffer buffer))))
+
+(defun syringe-submit-review ()
+  "Submit your pending comments to GitHub as one review.
+Ask for the verdict, then for a summary, which may stay empty, and
+ask once more before anything is sent.  From then on other people see
+the comments."
+  (interactive)
+  (unless syringe--pull-request
+    (user-error "No pull request is loaded"))
+  (let* ((verdict (syringe--choose "Verdict: "
+                                   '(comment approve request-changes)
+                                   (lambda (verdict)
+                                     (string-replace "-" " "
+                                                     (symbol-name verdict)))))
+         (summary (syringe--read-summary))
+         (count (length (syringe--pending-comments))))
+    (when (y-or-n-p (format "Submit %d comment%s as \"%s\"? "
+                            count (if (= count 1) "" "s")
+                            (string-replace "-" " " (symbol-name verdict))))
+      (syringe-github-submit syringe--root
+                             (plist-get syringe--pull-request :id)
+                             (plist-get syringe--pull-request :review)
+                             verdict summary)
+      (syringe--github-load))))
 
 (provide 'syringe-comments)
 ;;; syringe-comments.el ends here
