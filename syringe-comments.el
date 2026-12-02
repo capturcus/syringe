@@ -286,5 +286,20 @@ This takes effect on GitHub at once."
                         :seen nil))
     (syringe--github-load)))
 
+(defun syringe-browse-thread ()
+  "Open the comment at point in the browser.
+Where there is no comment, open the thread at point or under the
+current line, and where there is no thread the pull request."
+  (interactive)
+  (unless syringe--pull-request
+    (user-error "No pull request is loaded"))
+  (let* ((thread (syringe--thread-here))
+         (comment (or (and (derived-mode-p 'syringe-github-mode)
+                           (get-text-property (pos-bol) 'syringe-comment))
+                      (and thread (car (syringe-thread-comments thread))))))
+    (browse-url (if comment
+                    (syringe-comment-url comment)
+                  (plist-get syringe--pull-request :url)))))
+
 (provide 'syringe-comments)
 ;;; syringe-comments.el ends here
