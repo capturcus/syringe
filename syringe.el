@@ -82,7 +82,8 @@
 ;;
 ;;   syringe-open-thread        go into the thread under this line, or
 ;;                              come back from a thread
-;;   syringe-next-thread        go to the next thread that is not resolved
+;;   syringe-next-thread        go to the next thread that is not resolved;
+;;                              in the view, to the next comment or thread
 ;;   syringe-previous-thread    go to the previous one
 ;;   syringe-list-threads       choose a thread from a list and go to it
 ;;   syringe-fold-thread        fold a thread into one line, or unfold it

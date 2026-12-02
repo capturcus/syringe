@@ -2369,7 +2369,22 @@ alt=\"High severity\" width=\"62\"></picture> [Pin it](https://example.com/1)\n\
     (should (equal (line-number-at-pos nil t) 50))
     (should-error (syringe-next-thread) :type 'user-error)
     (syringe-previous-thread)
-    (should (equal (line-number-at-pos nil t) 10))))
+    (should (equal (line-number-at-pos nil t) 10))
+    ;; The view shows everything, so there the keys go to everything:
+    ;; the comments that are in no thread and the resolved thread too.
+    (syringe-pull-request)
+    (let ((starts nil))
+      (while (ignore-errors (syringe-next-thread) t)
+        (push (car (split-string (buffer-substring-no-properties
+                                  (pos-bol) (pos-eol))
+                                 "  "))
+              starts))
+      (should (equal (nreverse starts)
+                     '("bob" "piodul" "src/main.rs:10" "src/main.rs:20"
+                       "src/main.rs:30" "src/main.rs:40 (removed)"
+                       "src/main.rs:50"))))
+    (syringe-previous-thread)
+    (should (looking-at-p "src/main.rs:40 (removed)$"))))
 
 (ert-deftest syringe-test-unseen ()
   "What others changed in a pull request is news until you have seen it."

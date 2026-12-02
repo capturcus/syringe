@@ -86,7 +86,8 @@ thread.  TYPED is as for `syringe--insert-thread'."
   (setq syringe--view-width (syringe--view-window-width))
   (let* ((pull syringe--pull-request)
          (dim (eq syringe--filter 'unseen))
-         (rule (make-string syringe--view-width ?=))
+         (rule (propertize (make-string syringe--view-width ?=)
+                           'syringe-rule t))
          (whole (lambda (text &optional face change)
                   (syringe--insert (propertize (concat text "\n") 'face face)
                                    'syringe-item "pull request"
