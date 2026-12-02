@@ -15,6 +15,10 @@
 (require 'syringe-chat)
 (require 'syringe-diff)
 
+;; These are defined in parts that are loaded after this one.
+(declare-function syringe--item-comment "syringe-github" (item))
+(declare-function syringe--item-url "syringe-github" (item))
+
 (defcustom syringe-brief "\
 You are helping me review a code change in this repository.  %s
 
@@ -106,9 +110,20 @@ is free for the first message that waited for it."
 (defun syringe--where (conversation)
   "Return where the line of CONVERSATION is now and how it reads.
 The value is (PLACE . TEXT), with PLACE a string such as
-\"src/main.c:42\", or nil if the line is lost."
-  (let ((dot (syringe--live-dot (syringe-conversation-code-dot conversation))))
-    (cond ((syringe-conversation-lost conversation) nil)
+\"src/main.c:42\", or nil if the line is lost.  For a line of a
+comment on GitHub, PLACE says whose comment it is and names its page,
+and TEXT is the whole comment."
+  (let ((dot (syringe--live-dot (syringe-conversation-code-dot conversation)))
+        (item (syringe-conversation-item conversation)))
+    (cond (item
+           (cons (format "%s on GitHub (%s)"
+                         (syringe-conversation-title conversation)
+                         (or (syringe--item-url item)
+                             "it is not there any more"))
+                 (if-let* ((comment (syringe--item-comment item)))
+                     (syringe-comment-body comment)
+                   (syringe-conversation-item-text conversation))))
+          ((syringe-conversation-lost conversation) nil)
           ;; The dot knows best: it follows edits that are not saved yet.
           ((and dot (< (overlay-start dot) (overlay-end dot)))
            (with-current-buffer (overlay-buffer dot)
@@ -131,15 +146,20 @@ The value is (PLACE . TEXT), with PLACE a string such as
   "Return what to send to the robot for your message TEXT in CONVERSATION.
 Before the message comes what the robot needs to place it.  In a
 conversation that it has not answered in yet, that is which line the
-conversation is about.  Later it is that the conversation is taken
-up again, if the robot answered in another one in between, and a
-sentence when the line has moved, changed or got lost since the
-robot last heard of it.  WHERE is where the line is now; see
-`syringe--where'."
+conversation is about.  A conversation about a comment on GitHub may
+have been held with the robot of another review; this robot has not
+answered in it either, and is told what was said.  Later it is that
+the conversation is taken up again, if the robot answered in another
+one in between, and a sentence when the line has moved, changed or
+got lost since the robot last heard of it.  WHERE is where the line
+is now; see `syringe--where'."
   (let* ((told (syringe-conversation-told conversation))
          (title (syringe-conversation-title conversation))
+         (messages (syringe-conversation-messages conversation))
          (about
-          (if (not (assq 'robot (syringe-conversation-messages conversation)))
+          (if (not (and (assq 'robot messages)
+                        (equal syringe--session
+                               (syringe-conversation-session conversation))))
               (concat
                (if where
                    (format "This is a new conversation, about %s.  The line \
@@ -150,7 +170,18 @@ is no longer in the code: it was deleted or rewritten."
                          title))
                (and (plist-get syringe--about :changed)
                     "\nThe code has been edited since you read the change; \
-look at the files as they are now."))
+look at the files as they are now.")
+               (and (assq 'robot messages)
+                    (concat
+                     "\nWe talked about it before, in another review.  \
+This was said:\n"
+                     (mapconcat
+                      (pcase-lambda (`(,role . ,text))
+                        (format "%s: %s" (if (eq role 'user) "Me" "You") text))
+                      (seq-remove (lambda (message) (eq (car message) 'error))
+                                  ;; The last message is the new one.
+                                  (butlast messages))
+                      "\n"))))
             (string-join
              (delq nil
                    (list
@@ -207,14 +238,15 @@ message of a conversation that still exists."
   (setq syringe--asking conversation)
   (syringe--set-state conversation 'thinking)
   (condition-case err
-      (let ((where (syringe--where conversation)))
+      (let ((where (syringe--where conversation))
+            (session syringe--session))
         (unless (eq syringe--session-state 'ready)
           (error "%s" (or syringe--session-error
                           "No review is running; start one with \
 M-x syringe-start")))
         (setq syringe--session-process
               (syringe-engine-send
-               syringe--session
+               session
                (syringe--prompt conversation text where)
                syringe--root
                (lambda (activity)
@@ -225,7 +257,8 @@ M-x syringe-start")))
                  (when ok
                    ;; The robot now knows where the line is, and this is
                    ;; the conversation it was in last.
-                   (setf (syringe-conversation-told conversation) where)
+                   (setf (syringe-conversation-told conversation) where
+                         (syringe-conversation-session conversation) session)
                    (setq syringe--asked-last conversation))
                  (syringe--answer conversation ok answer)))))
     (error (syringe--answer conversation nil (error-message-string err)))))

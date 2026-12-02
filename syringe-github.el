@@ -11,6 +11,7 @@
 
 (require 'syringe-core)
 (require 'syringe-gh)
+(require 'syringe-dots)
 
 ;; These are defined in parts that are loaded after this one.
 (declare-function syringe--forget-pull-request "syringe-threads" ())
@@ -21,10 +22,10 @@
 ;; A review can show the pull request that its commit belongs to.  What
 ;; GitHub knows about the pull request is loaded as a whole, and loaded
 ;; again after everything that is changed from here; the functions that
-;; talk to GitHub are in syringe-gh.el.  Two things are kept
+;; talk to GitHub are in syringe-gh.el.  Three things are kept
 ;; on this side, for the whole pull request and not for one review:
-;; what you have seen of it, and which threads you folded or unfolded
-;; by hand.
+;; what you have seen of it, which threads you folded or unfolded by
+;; hand, and the conversations with the robot about its comments.
 
 (defvar-local syringe--thread nil
   "The thread that this buffer shows in a window of its own.")
@@ -265,6 +266,58 @@ unless the last load brought news of it."
 
 ;;;; GitHub: loading the pull request
 
+(defun syringe--item-comment (item)
+  "Return the comment that ITEM names, or the first comment of its thread.
+ITEM names a comment, a thread or the pull request, as the property
+`syringe-item' of a line does.  Return nil for the pull request, and
+if GitHub does not have ITEM any more."
+  (cl-loop for (comment . thread) in (syringe--all-comments)
+           when (or (equal item (syringe-comment-id comment))
+                    (and thread (equal item (syringe-thread-id thread))))
+           return comment))
+
+(defun syringe--item-url (item)
+  "Return the page on GitHub of ITEM, or nil if GitHub does not have ITEM.
+See `syringe--item-comment' for ITEM."
+  (if (equal item "pull request")
+      (plist-get syringe--pull-request :url)
+    (when-let* ((comment (syringe--item-comment item)))
+      (syringe-comment-url comment))))
+
+(defun syringe--item-line (item text)
+  "Return where the line of ITEM that reads TEXT starts in this buffer.
+If ITEM has no such line, return where its first line starts, and
+nil if this buffer does not show ITEM."
+  (save-excursion
+    (goto-char (point-min))
+    (let ((first nil)
+          (found nil))
+      (while (not (or found (eobp)))
+        (when (equal item (get-text-property (point) 'syringe-item))
+          (unless first
+            (setq first (point)))
+          (when (equal text (buffer-substring-no-properties (point) (pos-eol)))
+            (setq found (point))))
+        (forward-line 1))
+      (or found first))))
+
+(defun syringe--item-title ()
+  "Return a name for what the current line of a thread or of the view is.
+Signal an error on a line that is being typed."
+  (let ((comment (get-text-property (pos-bol) 'syringe-comment))
+        (thread (get-text-property (pos-bol) 'syringe-thread)))
+    (cond (comment
+           (format "%s on %s"
+                   (syringe-comment-author comment)
+                   (if thread
+                       (syringe--thread-title thread)
+                     "the pull request")))
+          (thread
+           (format "the thread on %s" (syringe--thread-title thread)))
+          ((get-text-property (pos-bol) 'syringe-item)
+           (format "pull request #%d" syringe--pull-number))
+          (t (user-error "A dot cannot sit on a line that you are typing")))))
+
 (defun syringe--show-status ()
   "Show the line about the pull request above the diff.
 It stands under the messages of the commits.  It has the title of
@@ -308,12 +361,16 @@ That is its text without the line about the pull request."
 
 (defun syringe--take-pull-request (number)
   "Make pull request NUMBER the one of the open review.
-What is kept about it comes back: what you have seen and what you
-folded."
+What is kept about it comes back: what you have seen, what you folded
+and the conversations about its comments."
   (setq syringe--pull-number number)
   (let ((data (syringe--read-data (syringe--pull-file))))
     (setq syringe--seen (plist-get data :seen)
-          syringe--folds (plist-get data :folds))))
+          syringe--folds (plist-get data :folds)
+          syringe--conversations
+          (append syringe--conversations
+                  (mapcar #'syringe--conversation-from-data
+                          (plist-get data :conversations))))))
 
 (defun syringe--github-load ()
   "Load the pull request of the review from GitHub, in the background.
@@ -372,8 +429,14 @@ that the review has.  The answer comes in the background."
                                           (car pull) (cdr pull))))))))))))))
 
 (defun syringe--choose-pull-request (number)
-  "Show pull request NUMBER in this repository from now on, or none with nil."
+  "Show pull request NUMBER in this repository from now on, or none with nil.
+The conversations about the comments of the pull request that was
+shown go away with it; they are kept on disk."
   (syringe--save)
+  (dolist (conversation (copy-sequence syringe--conversations))
+    (when (syringe-conversation-item conversation)
+      (setq syringe--conversations (delq conversation syringe--conversations))
+      (syringe--drop conversation)))
   (syringe--forget-pull-request)
   (let ((file (syringe--github-file "chosen.eld")))
     (make-directory (file-name-directory file) t)

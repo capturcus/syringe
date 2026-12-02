@@ -360,13 +360,21 @@ in the buffer and in every window that shows it."
                                 (syringe--place-at (window-point window))))
                         (get-buffer-window-list nil nil t)))
         (inhibit-read-only t))
+    (mapc #'delete-overlay (syringe--dots))
     (erase-buffer)
     (if syringe--thread
         (syringe--insert-thread syringe--thread nil typed)
       (syringe--insert-view typed))
     (goto-char (syringe--position-of place))
     (pcase-dolist (`(,window . ,place) places)
-      (set-window-point window (syringe--position-of place)))))
+      (set-window-point window (syringe--position-of place)))
+    (dolist (conversation syringe--conversations)
+      (when-let* ((item (syringe-conversation-item conversation))
+                  (position (syringe--item-line
+                             item
+                             (syringe-conversation-item-text conversation))))
+        (syringe--make-dot conversation (current-buffer) position)))
+    (syringe--sync)))
 
 (defun syringe--github-after-command ()
   "Follow point in a thread or in the view; this runs after every command.
@@ -540,10 +548,19 @@ line of code and the border of the frame."
 (defun syringe--folded-line (thread)
   "Return the line that shows THREAD while it is folded.
 It has who started the thread, its state, how many comments it has
-and how the first one begins."
-  (let ((comments (syringe-thread-comments thread)))
+and how the first one begins, and a dot if a conversation with the
+robot is about one of its comments."
+  (let* ((comments (syringe-thread-comments thread))
+         (ids (cons (syringe-thread-id thread)
+                    (mapcar #'syringe-comment-id comments)))
+         (dotted (seq-find (lambda (conversation)
+                             (member (syringe-conversation-item conversation)
+                                     ids))
+                           syringe--conversations)))
     (concat
-     "  "
+     (if dotted
+         (propertize "● " 'face (syringe--dot-face dotted))
+       "  ")
      (propertize
       (format "▸ %s  %s  %d comment%s  %s"
               (if comments (syringe-comment-author (car comments)) "you")
@@ -770,10 +787,10 @@ A draft that nothing was typed for is given up."
 (defun syringe-open-thread ()
   "Go into the thread under the current line, or come back from a thread.
 In the diff or in a file, put the cursor into the small window that
-shows the thread under the line; there it moves as in any buffer.
-With several threads under the line, go into the first one;
-`syringe-next-thread' goes on to the others from there.  In a thread,
-go back to the line that it is under."
+shows the thread under the line; there it moves as in any buffer, and
+a dot can sit on any comment.  With several threads under the line,
+go into the first one; `syringe-next-thread' goes on to the others
+from there.  In a thread, go back to the line that it is under."
   (interactive)
   (cond (syringe--thread
          (syringe--leave-thread))
@@ -872,7 +889,12 @@ stays so until the thread has news."
   "Draw everything that shows the pull request afresh.
 That is the buffers of the threads and the view, the threads under
 their lines, and the line above the diff.  The buffer of a thread
-that is gone is killed."
+that is gone is killed.  A conversation about a comment that is gone
+is lost."
+  (dolist (conversation syringe--conversations)
+    (when-let* ((item (syringe-conversation-item conversation)))
+      (setf (syringe-conversation-lost conversation)
+            (not (syringe--item-url item)))))
   (dolist (buffer (syringe--github-buffers))
     (let* ((old (buffer-local-value 'syringe--thread buffer))
            (thread (and old

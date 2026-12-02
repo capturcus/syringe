@@ -16,11 +16,15 @@
 (declare-function syringe--ask-next "syringe-robot" ())
 (declare-function syringe--diff-line-info "syringe-diff" ())
 (declare-function syringe--diff-position "syringe-diff" (conversation))
+(declare-function syringe--github-buffers "syringe-github" ())
+(declare-function syringe--item-line "syringe-github" (item text))
+(declare-function syringe--item-title "syringe-github" ())
 (declare-function syringe--open-chat "syringe-chat" (conversation))
 (declare-function syringe--popup-show "syringe-chat" (conversation))
 (declare-function syringe--put-threads "syringe-threads" ())
 (declare-function syringe--refresh-soon "syringe-diff" ())
 (declare-function syringe--show-prompt "syringe-chat" ())
+(declare-function syringe--show-view "syringe-view" (filter))
 
 (defface syringe-dot '((t :foreground "DodgerBlue" :weight bold))
   "Face of a dot whose conversation has nothing new."
@@ -100,9 +104,10 @@ Do nothing if that line already has a dot."
         ;; open a new line above it.
         (let ((dot (make-overlay (pos-bol) (pos-bol 2) nil t nil)))
           (overlay-put dot 'syringe-conversation conversation)
-          (if (derived-mode-p 'syringe-diff-mode)
-              (setf (syringe-conversation-diff-dot conversation) dot)
-            (setf (syringe-conversation-code-dot conversation) dot))
+          (cond ((derived-mode-p 'syringe-diff-mode)
+                 (setf (syringe-conversation-diff-dot conversation) dot))
+                ((not (derived-mode-p 'syringe-github-mode))
+                 (setf (syringe-conversation-code-dot conversation) dot)))
           (syringe--draw-dot dot)
           (syringe--sync))))))
 
@@ -373,11 +378,19 @@ It is gray if the line is lost, and else has the color of the state."
                                    (propertize "●" 'face face))))))
 
 (defun syringe--live-dots (conversation)
-  "Return the dots of CONVERSATION that still mark a line."
-  (delq nil (list (syringe--live-dot
-                   (syringe-conversation-diff-dot conversation))
-                  (syringe--live-dot
-                   (syringe-conversation-code-dot conversation)))))
+  "Return the dots of CONVERSATION that still mark a line.
+A conversation about a comment on GitHub has a dot wherever the
+comment is drawn."
+  (if (syringe-conversation-item conversation)
+      (seq-filter (lambda (dot)
+                    (eq conversation (overlay-get dot 'syringe-conversation)))
+                  (mapcan (lambda (buffer)
+                            (with-current-buffer buffer (syringe--dots)))
+                          (syringe--github-buffers)))
+    (delq nil (list (syringe--live-dot
+                     (syringe-conversation-diff-dot conversation))
+                    (syringe--live-dot
+                     (syringe-conversation-code-dot conversation))))))
 
 (defun syringe--set-state (conversation state &optional activity)
   "Put CONVERSATION in STATE and show it.
@@ -434,16 +447,19 @@ conversation, it still knows."
 
 (defun syringe--line-title ()
   "Return a name for the current line, such as \"src/main.c:42\"."
-  (if (derived-mode-p 'diff-mode)
-      (pcase (syringe--diff-line-info)
-        (`(,file ,line ?-) (format "%s:%d (removed)" file line))
-        (`(,file ,line ,_) (format "%s:%d" file line))
-        ;; A line of the diff that is not part of a hunk: a line of the
-        ;; commit message, which is above the first file, or a header.
-        (_ (if (save-excursion (re-search-backward "^diff --git " nil t))
-               (format "diff line %d" (line-number-at-pos nil t))
-             "the commit message")))
-    (format "%s:%d" (syringe--file-title) (line-number-at-pos nil t))))
+  (cond
+   ((derived-mode-p 'syringe-github-mode)
+    (syringe--item-title))
+   ((derived-mode-p 'diff-mode)
+    (pcase (syringe--diff-line-info)
+      (`(,file ,line ?-) (format "%s:%d (removed)" file line))
+      (`(,file ,line ,_) (format "%s:%d" file line))
+      ;; A line of the diff that is not part of a hunk: a line of the
+      ;; commit message, which is above the first file, or a header.
+      (_ (if (save-excursion (re-search-backward "^diff --git " nil t))
+             (format "diff line %d" (line-number-at-pos nil t))
+           "the commit message"))))
+   (t (format "%s:%d" (syringe--file-title) (line-number-at-pos nil t)))))
 
 (defun syringe--closest-dot ()
   "Return the dot the fewest lines away from the current line, or nil."
@@ -524,12 +540,23 @@ line, and it is found in its file.  This visits the file."
 (defun syringe--add-dot ()
   "Start a conversation about the current line and return it.
 Put a dot on the line.  If the line is in the diff and in the live
-code, put a dot in both places."
+code, put a dot in both places.  A line of a comment on GitHub gets
+a dot wherever the comment is drawn."
   (let ((conversation (syringe--conversation-create
                        :title (syringe--line-title))))
     (push conversation syringe--conversations)
     (syringe--make-dot conversation (current-buffer) (point))
-    (cond ((derived-mode-p 'syringe-diff-mode)
+    (cond ((derived-mode-p 'syringe-github-mode)
+           (let ((item (get-text-property (pos-bol) 'syringe-item))
+                 (text (buffer-substring-no-properties (pos-bol) (pos-eol))))
+             (setf (syringe-conversation-item conversation) item
+                   (syringe-conversation-item-text conversation) text)
+             ;; The comment may be drawn in other places too.
+             (dolist (buffer (syringe--github-buffers))
+               (with-current-buffer buffer
+                 (when-let* ((position (syringe--item-line item text)))
+                   (syringe--make-dot conversation buffer position))))))
+          ((derived-mode-p 'syringe-diff-mode)
            (unless (syringe--add-code-dot conversation)
              (syringe--remember-diff-line conversation)))
           ((syringe--in-review-p)
@@ -617,7 +644,9 @@ and your first message."
   "Go to the dot of CONVERSATION, with the conversation in the popup.
 From the diff, go to its dot in the diff; from anywhere else, to its
 dot in the live code.  If it has only one dot, go to that one.  If
-it has none, because its line is lost, go to the conversation."
+it is about a comment on GitHub, go to the comment in the view of the
+pull request.  If it has no dot, because its line is lost, go to the
+conversation."
   ;; A dot in a file that is not open comes back when the file is visited.
   (let ((file (syringe-conversation-code-file conversation)))
     (when (and file
@@ -629,11 +658,22 @@ it has none, because its line is lost, go to the conversation."
                     (syringe-conversation-diff-dot conversation)))
          (code-dot (syringe--live-dot
                     (syringe-conversation-code-dot conversation)))
-         (dot (if (eq (syringe--window-role (selected-window)) 'diff)
-                  (or diff-dot code-dot)
-                (or code-dot diff-dot))))
+         ;; A comment on GitHub is gone to in the view of the pull request.
+         (item-dot (and (syringe-conversation-item conversation)
+                        syringe--pull-request
+                        (progn
+                          (syringe--show-view nil)
+                          (seq-find (lambda (dot)
+                                      (eq (overlay-buffer dot)
+                                          (current-buffer)))
+                                    (syringe--live-dots conversation)))))
+         (dot (cond (item-dot)
+                    ((eq (syringe--window-role (selected-window)) 'diff)
+                     (or diff-dot code-dot))
+                    (t (or code-dot diff-dot)))))
     (cond ((null dot)
            (syringe--open-chat conversation))
+          ((eq dot item-dot))
           ((eq dot code-dot)
            (let ((win (syringe--code-window)))
              (set-window-buffer win (overlay-buffer dot))

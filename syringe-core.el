@@ -43,6 +43,11 @@ on the same line in the live code."
   diff-file        ; the file whose part of the diff it is in, or nil
   diff-text        ; the line of the diff, with its first character
   diff-number      ; its line number in that file
+  ;; For a conversation about a comment on GitHub, which belongs to the
+  ;; pull request and not to the review.
+  item             ; what its line is part of; see `syringe--item-url'
+  item-text        ; the line
+  session          ; the robot session that last answered in it
   lost             ; non-nil when the line is not found any more
   told             ; (PLACE . TEXT): what the robot last heard about the line
   (state 'read)    ; `read', `thinking', `unread' or `error': the dot's color
@@ -253,6 +258,9 @@ Return its output without the final newline, or nil if git failed."
     diff-file
     diff-text
     diff-number
+    item
+    item-text
+    session
     messages)
   "The slots of a conversation that are saved, in the order of the file.")
 
@@ -280,20 +288,28 @@ answered.  Send your message again.")))))
 
 (defun syringe--save ()
   "Save the current review, if there is one, to its file.
-What is kept about its pull request goes to a file of its own."
+What is kept about its pull request goes to a file of its own, with
+the conversations about comments on GitHub: they belong to the pull
+request and not to the review."
   (when syringe--file
-    (syringe--write-data
-     syringe--file
-     (list :about syringe--about
-           :session syringe--session
-           :session-ready (eq syringe--session-state 'ready)
-           :conversations (mapcar #'syringe--conversation-data
-                                  syringe--conversations)))
-    (when syringe--pull-number
+    (let ((data (lambda (conversations)
+                  (mapcar #'syringe--conversation-data conversations))))
       (syringe--write-data
-       (syringe--pull-file)
-       (list :seen syringe--seen
-             :folds syringe--folds)))))
+       syringe--file
+       (list :about syringe--about
+             :session syringe--session
+             :session-ready (eq syringe--session-state 'ready)
+             :conversations (funcall data
+                                     (seq-remove #'syringe-conversation-item
+                                                 syringe--conversations))))
+      (when syringe--pull-number
+        (syringe--write-data
+         (syringe--pull-file)
+         (list :seen syringe--seen
+               :folds syringe--folds
+               :conversations (funcall data
+                                       (seq-filter #'syringe-conversation-item
+                                                   syringe--conversations))))))))
 
 (add-hook 'kill-emacs-hook #'syringe--save)
 

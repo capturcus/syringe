@@ -156,7 +156,8 @@ See `syringe--filter'."
 The view has the description, the general comments and the summaries
 of the reviews, and then every thread with the part of the diff that
 GitHub keeps with it, in the order of the code.  RET on a thread goes
-to its line in the code, and q leaves the view."
+to its line in the code, and q leaves the view.  A dot can sit on any
+line."
   (interactive)
   (syringe--show-view nil))
 
