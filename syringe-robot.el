@@ -18,6 +18,7 @@
 ;; These are defined in parts that are loaded after this one.
 (declare-function syringe--item-comment "syringe-github" (item))
 (declare-function syringe--item-url "syringe-github" (item))
+(declare-function syringe--pull-description "syringe-github" ())
 
 (defcustom syringe-brief "\
 You are helping me review a code change in this repository.  %s
@@ -34,6 +35,9 @@ myself, so:
 Rules:
 - Never modify a file.  You may read any file and run read-only
   commands to find things out.
+- Never change anything on GitHub.  You may read the pull request and
+  its comments with the gh program.  Do not post, edit, resolve or
+  delete a comment, and do not approve or merge.
 - Refer to code as path:line, for example src/main.c:42, with the path
   relative to the root of the repository and the line numbers of the
   files as they are now.  I can jump to such a reference.
@@ -77,8 +81,9 @@ review, not to the running one."
               (syringe-engine-send
                session
                (format syringe-brief
-                       (syringe--change-description
-                        (plist-get syringe--about :kind)))
+                       (concat (syringe--change-description
+                                (plist-get syringe--about :kind))
+                               (syringe--pull-description)))
                syringe--root
                #'ignore
                (lambda (ok text)

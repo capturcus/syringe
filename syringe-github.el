@@ -73,6 +73,19 @@ THREAD is nil for a general comment and for the summary of a review."
           (or (cdr (assoc commit (plist-get syringe--pull-request :commits)))
               "(not a commit of the pull request any more)")))
 
+(defun syringe--pull-description ()
+  "Return a sentence that tells the robot of the pull request of the review.
+Return an empty string if the review has none."
+  (if (not syringe--pull-number)
+      ""
+    (format "  The change is part of pull request #%d on GitHub.  The \
+commands \"gh pr view %d --comments\" and \"gh api \
+repos/{owner}/{repo}/pulls/%d/comments\" print what people wrote there.  My \
+comments that are not submitted yet are in my pending review, which only I \
+see; \"gh api repos/{owner}/{repo}/pulls/%d/reviews\" lists the reviews."
+            syringe--pull-number syringe--pull-number syringe--pull-number
+            syringe--pull-number)))
+
 (defun syringe--thread-title (thread)
   "Return where THREAD is, such as \"src/main.c:42\".
 For a thread about several lines that is \"src/main.c:40-42\"."
