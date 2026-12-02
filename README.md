@@ -49,9 +49,16 @@ a popup beside the window.
 |-----------------------------|-----------------------------------------------------|
 | `syringe-toggle-dot`        | put a dot on the line and open its conversation, or remove the dot |
 | `syringe-open-conversation` | go into the conversation of the closest dot, or leave it |
+| `syringe-pin-conversation`  | keep the open conversation on the screen wherever the cursor goes, or let it go |
 | `syringe-next-dot`, `syringe-previous-dot` | go to the next or previous dot      |
 | `syringe-list-dots`         | choose a dot from a list                            |
 | `syringe-chat-abort`        | in a conversation, stop the robot                   |
+
+A pinned conversation stays open while you go elsewhere, for example
+to write a reply with it beside you.  Its border is gold.  While one is
+pinned, `syringe-open-conversation` goes to it from anywhere and comes
+back without closing it, other dots do not open, and no new dot can be
+made.
 
 In a conversation, RET sends what you typed.  A reference such as
 `src/main.c:42` in an answer is a link: RET on it goes to that line.
@@ -65,13 +72,15 @@ not read, red for a failure, gray when the line is gone.
 When the commit of a review belongs to a pull request, syringe finds
 the pull request through `gh` and shows it:
 
-- One line above the diff has its title and says how many changes you
-  have not seen and how many of your comments are pending.  RET on it
-  opens the view of the whole pull request.
+- One gold line above the diff has its title and says how many changes
+  you have not seen and how many of your comments are pending.  RET on
+  it opens the view of the whole pull request.  In the view, a line of
+  `=` signs stands before every comment and every thread.
 - Every review thread sits under its line, in the diff and in the live
   code, in a small window with a border.  The cursor skips these
   windows; `syringe-open-thread` goes in and comes back.
-- A resolved thread that you have seen is folded into one line.
+- A resolved thread that you have seen is folded into one line, on a
+  grey background.
 - A comment is shown as it was written, but without its HTML: an image
   becomes its label, and the Markdown stays.
 - The name of a file in a comment is a link, with a line
@@ -91,7 +100,8 @@ the pull request through `gh` and shows it:
    `C-c C-c`.  The comment is pending: only you see it.
 5. To answer a thread: `syringe-open-thread`, type on the input line at
    its end, `C-c C-c`.  `syringe-toggle-dot` on a comment asks the robot
-   about that comment.
+   about that comment, and `syringe-pin-conversation` keeps the answer
+   beside you while you write the reply.
 6. Check out the next commit and start again with `HEAD~1`.  Your
    pending comments and the dots on comments stay with the pull
    request.
@@ -124,7 +134,7 @@ the pull request through `gh` and shows it:
 | Command                       | Key below | What it does                                  |
 |-------------------------------|-----------|-----------------------------------------------|
 | `syringe-open-thread`         | `C-M-o`   | go into the thread under this line, or come back |
-| `syringe-next-thread`         | `C-M-k`   | go to the next thread that is not resolved    |
+| `syringe-next-thread`         | `C-M-k`   | go to the next thread that is not resolved; in the view, to the next comment or thread |
 | `syringe-previous-thread`     | `C-M-j`   | go to the previous one                        |
 | `syringe-list-threads`        | `C-M-l`   | choose a thread from a list                   |
 | `syringe-add-comment`         | `C-c g c` | start a comment on this line                  |
@@ -151,6 +161,11 @@ These keys are fixed, in a thread and in the view:
 | `q`       | leave the view or the thread                                    |
 | `g`       | load the pull request again                                     |
 
+## Colours
+
+Every colour is a face in `syringe-colors.el`.  Change it there and
+load the file again with `M-x load-file`: the change shows at once.
+
 ## Keys
 
 The first block is the keys for dots.  The keys for threads are the
@@ -162,6 +177,7 @@ stay what they are there, and the links get `M-n` and `M-p`.
 (with-eval-after-load 'syringe
   (global-set-key (kbd "C-j") #'syringe-toggle-dot)
   (global-set-key (kbd "C-o") #'syringe-open-conversation)
+  (global-set-key (kbd "M-o") #'syringe-pin-conversation)
   (global-set-key (kbd "M-k") #'syringe-next-dot)
   (global-set-key (kbd "M-j") #'syringe-previous-dot)
   (global-set-key (kbd "M-l") #'syringe-list-dots)
