@@ -2713,6 +2713,16 @@ Comment on the whole file instead"
                                (cdr (split-string text rule)))
                        '("bob" "piodul" "src/main.rs:10" "src/main.rs:20"
                          "src/main.rs:30" "src/main.rs:40 (removed)"))))
+      ;; Line numbers take columns of the window.  The lines leave
+      ;; room for them, so that they do not go on in the next line.
+      (setq-local display-line-numbers t)
+      (syringe--redraw)
+      (should (string-search (concat "\n"
+                                     (make-string (- (window-body-width) 8) ?=)
+                                     "\nbob  ")
+                             (syringe-test-text)))
+      (setq-local display-line-numbers nil)
+      (syringe--redraw)
       ;; What concerns the whole pull request comes first, then the
       ;; threads by file and line; each has the part of the diff.
       (should (equal (mapcar (lambda (words) (string-search words text))

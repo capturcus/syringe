@@ -47,13 +47,25 @@ The lines between its comments and threads are that long.")
 
 (defun syringe--view-window-width ()
   "Return how long a line can be in the window of the view, in columns.
-If several windows show the view, that is in the narrowest of them."
+If several windows show the view, that is in the narrowest of them.
+The value may be a few columns less than what fits, never more: a
+line that is too long would go on in the next line."
   (let ((windows (or (get-buffer-window-list nil nil t)
-                     (list (selected-window)))))
+                     (list (selected-window))))
+        ;; Line numbers take columns of the window: the widest number
+        ;; and a column on each side of it.  How wide the number is
+        ;; depends on the lines that are on the screen, so allow for
+        ;; five digits.
+        (numbers (if display-line-numbers
+                     (+ 2 (max 5 (if (integerp display-line-numbers-width)
+                                     display-line-numbers-width
+                                   0)))
+                   0)))
     ;; A terminal keeps the last column for the mark of a line that
     ;; goes on.
-    (- (apply #'min (mapcar #'window-body-width windows))
-       (if (display-graphic-p) 0 1))))
+    (max 1 (- (apply #'min (mapcar #'window-body-width windows))
+              (if (display-graphic-p) 0 1)
+              numbers))))
 
 (defun syringe--view-fit ()
   "Draw the view again if its window has got another width.
