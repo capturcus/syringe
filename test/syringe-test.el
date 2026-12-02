@@ -2382,7 +2382,7 @@ alt=\"High severity\" width=\"62\"></picture> [Pin it](https://example.com/1)\n\
     (syringe-test-in-code "src/main.rs" 10)
     (syringe-open-thread)
     (should (equal (length (syringe--unseen)) 6))
-    (should (equal (get-text-property (point) 'face) 'shadow))
+    (should (equal (get-text-property (point) 'face) 'syringe-dim))
     (syringe-open-thread)
     ;; It stays in the list, seen, until the next load.
     (should (equal (length syringe--changes) 7))
@@ -2792,7 +2792,7 @@ src; e.g. <b>src/main.rs</b>.")
     (should (equal (button-label (button-at (point))) "src/main.rs"))
     ;; The comment has been seen now and is dimmed; a link in it still
     ;; looks like one.
-    (should (equal (get-text-property (point) 'face) '(button shadow)))
+    (should (equal (get-text-property (point) 'face) '(syringe-link syringe-dim)))
     ;; RET on a link leads out of the thread, to the line.
     (syringe-next-link)
     (syringe-github-visit)

@@ -23,26 +23,6 @@
 (declare-function syringe-github-save "syringe-comments" ())
 (declare-function syringe-github-visit "syringe-view" ())
 
-(defface syringe-thread-author '((t :weight bold))
-  "Face of the name of who wrote a comment of a pull request."
-  :group 'syringe)
-
-(defface syringe-thread-resolved '((t :foreground "SeaGreen"))
-  "Face of a thread of a pull request that is resolved."
-  :group 'syringe)
-
-(defface syringe-thread-outdated '((t :foreground "gray50"))
-  "Face of a thread of a pull request that GitHub calls outdated."
-  :group 'syringe)
-
-(defface syringe-thread-pending '((t :foreground "orange"))
-  "Face of the word that marks a comment of yours as not submitted yet."
-  :group 'syringe)
-
-(defface syringe-thread-news '((t :foreground "magenta" :weight bold))
-  "Face of what tells of a change of a pull request that you have not seen."
-  :group 'syringe)
-
 ;;;; GitHub: how a thread and the view are drawn
 
 ;; A thread is drawn in a buffer of its own, which a small window under
@@ -101,7 +81,7 @@ TIME is a time as GitHub prints it."
 
 (defun syringe--news-face (change)
   "Return the face of the words that tell of CHANGE."
-  (if (plist-get change :seen) 'shadow 'syringe-thread-news))
+  (if (plist-get change :seen) 'syringe-dim 'syringe-thread-news))
 
 (defconst syringe--html-rules
   `(("<a[ \t\n][^<>]*href=\"\\([^\"]*\\)\"[^<>]*>\\(.*?\\)</a>" . "[\\2](\\1)")
@@ -184,7 +164,7 @@ backquotes, is left alone."
 THREAD is its thread, or nil.  CHANGE is what is news about it, or
 nil; the line then says so.  DIM non-nil means to dim a comment
 without news."
-  (let* ((face (cond ((and dim (not change)) 'shadow)
+  (let* ((face (cond ((and dim (not change)) 'syringe-dim)
                      (thread (syringe--thread-face thread))))
          (state (syringe-comment-state comment))
          (properties (list 'syringe-item (syringe-comment-id comment)
@@ -197,7 +177,7 @@ without news."
                    (propertize (format "  %s"
                                        (syringe--age
                                         (syringe-comment-time comment)))
-                               'face (or face 'shadow))
+                               'face (or face 'syringe-dim))
                    (unless (memq state '(nil submitted))
                      (propertize (format "  %s" state)
                                  'face (if (eq state 'pending)
@@ -389,11 +369,11 @@ any, is noted as seen."
 
 (defun syringe--dim (start end)
   "Dim the text between START and END.  A link in it still looks like one."
-  (put-text-property start end 'face 'shadow)
+  (put-text-property start end 'face 'syringe-dim)
   (let ((button (next-button start t)))
     (while (and button (< (button-start button) end))
       (put-text-property (button-start button) (button-end button)
-                         'face '(button shadow))
+                         'face '(syringe-link syringe-dim))
       (setq button (next-button (button-end button) t)))))
 
 (defun syringe--see-at-point ()
@@ -574,7 +554,7 @@ robot is about one of its comments."
                             (syringe--shown-text
                              (syringe-comment-body (car comments)))
                           "")))
-      'face (or (syringe--thread-face thread) 'shadow)))))
+      'face (or (syringe--thread-face thread) 'syringe-dim)))))
 
 (defun syringe--lay-out-threads (window)
   "Draw the room for the threads under the lines of WINDOW's buffer.

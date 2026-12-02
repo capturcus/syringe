@@ -11,6 +11,7 @@
 ;;; Code:
 
 (require 'cl-lib)
+(require 'syringe-colors)
 (require 'seq)
 (require 'subr-x)
 

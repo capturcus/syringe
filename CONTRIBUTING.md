@@ -24,6 +24,7 @@ code is in `syringe.el` and in the files `syringe-*.el` next to it:
 
     core      syringe-core.el: the state of a review, and what every
               part needs
+    colors    syringe-colors.el: every face
     diff      syringe-diff.el: the diff buffer
     dots      syringe-dots.el: the dots, the conversations behind them,
               finding a line again

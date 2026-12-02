@@ -26,26 +26,6 @@
 (declare-function syringe--show-prompt "syringe-chat" ())
 (declare-function syringe--show-view "syringe-view" (filter))
 
-(defface syringe-dot '((t :foreground "DodgerBlue" :weight bold))
-  "Face of a dot whose conversation has nothing new."
-  :group 'syringe)
-
-(defface syringe-dot-thinking '((t :foreground "orange" :weight bold))
-  "Face of a dot whose conversation the robot is thinking about."
-  :group 'syringe)
-
-(defface syringe-dot-unread '((t :foreground "green3" :weight bold))
-  "Face of a dot whose conversation has an answer you have not gone to."
-  :group 'syringe)
-
-(defface syringe-dot-error '((t :foreground "red" :weight bold))
-  "Face of a dot whose last message failed."
-  :group 'syringe)
-
-(defface syringe-dot-lost '((t :foreground "gray50" :weight bold))
-  "Face of a dot whose line is not found in the code any more."
-  :group 'syringe)
-
 ;;;; Conversations and their dots
 
 ;; A conversation is the data: a title and the messages.  A dot is an

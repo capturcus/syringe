@@ -117,6 +117,7 @@
                                          byte-compile-current-file)
                                         buffer-file-name))))
 
+(require 'syringe-colors)
 (require 'syringe-core)
 (require 'syringe-engine)
 (require 'syringe-gh)

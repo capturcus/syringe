@@ -62,7 +62,7 @@ With SELECT non-nil, go to that window too."
     (with-selected-window win
       (goto-char position)
       (recenter)
-      (pulse-momentary-highlight-one-line (point)))
+      (pulse-momentary-highlight-one-line (point) 'syringe-jump))
     (when select
       (select-window win))))
 
