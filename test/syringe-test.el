@@ -2349,5 +2349,107 @@ alt=\"High severity\" width=\"62\"></picture> [Pin it](https://example.com/1)\n\
     (syringe-previous-thread)
     (should (equal (line-number-at-pos nil t) 10))))
 
+(ert-deftest syringe-test-unseen ()
+  "What others changed in a pull request is news until you have seen it."
+  (syringe-test-with-pull-request
+    (syringe-test-start)
+    (should (equal (mapcar (lambda (change) (plist-get change :kind))
+                           syringe--changes)
+                   '(comment review thread reply thread thread thread)))
+    ;; The cursor comes to the first comment of the thread on line 10.
+    (syringe-test-in-code "src/main.rs" 10)
+    (syringe-open-thread)
+    (should (equal (length (syringe--unseen)) 6))
+    (should (equal (get-text-property (point) 'face) 'shadow))
+    (syringe-open-thread)
+    ;; It stays in the list, seen, until the next load.
+    (should (equal (length syringe--changes) 7))
+    (syringe-test-reload)
+    (should (equal (length syringe--changes) 6))
+    (syringe-mark-all-seen)
+    (syringe-test-reload)
+    (should-not syringe--changes)
+    ;; Others reply, resolve, edit and delete; the pull request gets a
+    ;; commit and is merged.
+    (let ((thread (syringe-test-find-thread "T1")))
+      (setf (syringe-thread-comments thread)
+            (append (syringe-thread-comments thread)
+                    (list (syringe-test-comment "C9" "piodul" "Still."))))
+      (setf (syringe-thread-resolved (syringe-test-find-thread "T2")) "anna")
+      (setf (syringe-comment-body
+             (car (syringe-thread-comments (syringe-test-find-thread "T3"))))
+            "Why remove it, though?")
+      (setf (syringe-thread-comments (syringe-test-find-thread "T4")) nil)
+      (plist-put syringe-test-pull :head "newer")
+      (plist-put syringe-test-pull :state 'merged))
+    (syringe-test-reload)
+    (should (equal (mapcar (lambda (change)
+                             (cons (plist-get change :kind)
+                                   (syringe--change-label change)))
+                           syringe--changes)
+                   '((commits . "new commits")
+                     (merged . "the pull request is merged now")
+                     (reply . "new reply")
+                     (edited . "edited")
+                     (deleted . "a comment of piodul was deleted")
+                     (resolved . "resolved by anna"))))
+    ;; What you do yourself is no news.
+    (syringe-mark-all-seen)
+    (setf (syringe-thread-resolved (syringe-test-find-thread "T1")) "me")
+    (let ((thread (syringe-test-find-thread "T3")))
+      (setf (syringe-thread-comments thread)
+            (append (syringe-thread-comments thread)
+                    (list (syringe-test-comment "C10" "me" "Mine.")))))
+    (syringe-test-reload)
+    (should-not syringe--changes)
+    ;; What is seen is kept with the pull request, on disk.
+    (syringe--close-review)
+    (syringe-start syringe-test-root "HEAD~1")
+    (should (equal syringe--pull-number 12))
+    (should-not syringe--changes)))
+
+(ert-deftest syringe-test-folding ()
+  "A resolved thread is folded once it is seen, and news unfolds a thread."
+  (syringe-test-with-pull-request
+    (let ((thread (lambda () (syringe-test-find-thread "T1"))))
+      (setf (syringe-thread-resolved (funcall thread)) "anna")
+      (syringe-test-start)
+      ;; On the first load everything is news.
+      (should-not (syringe--folded-p (funcall thread)))
+      (syringe-mark-all-seen)
+      ;; Not under the cursor: at the next load.
+      (should-not (syringe--folded-p (funcall thread)))
+      (syringe-test-reload)
+      (should (syringe--folded-p (funcall thread)))
+      (should-not (syringe--folded-p (syringe-test-find-thread "T2")))
+      ;; By hand, both ways.
+      (syringe-test-in-code "src/main.rs" 10)
+      (syringe-fold-thread)
+      (should-not (syringe--folded-p (funcall thread)))
+      (syringe-fold-thread)
+      (goto-char (syringe--line-start 19))
+      (syringe-fold-thread)
+      (should (syringe--folded-p (syringe-test-find-thread "T2")))
+      (syringe-test-reload)
+      (should (syringe--folded-p (syringe-test-find-thread "T2")))
+      ;; News unfolds a thread, also one that was folded by hand.
+      (dolist (id '("T1" "T2"))
+        (let ((thread (syringe-test-find-thread id)))
+          (setf (syringe-thread-comments thread)
+                (append (syringe-thread-comments thread)
+                        (list (syringe-test-comment (concat "N" id) "bob"
+                                                    "News."))))))
+      (syringe-test-reload)
+      (should-not (syringe--folded-p (funcall thread)))
+      (should-not (syringe--folded-p (syringe-test-find-thread "T2")))
+      ;; Going into a folded thread unfolds it.
+      (syringe-mark-all-seen)
+      (syringe-test-reload)
+      (should (syringe--folded-p (funcall thread)))
+      (goto-char (syringe--line-start 9))
+      (syringe-open-thread)
+      (should-not (syringe--folded-p (funcall thread)))
+      (syringe-open-thread))))
+
 (provide 'syringe-test)
 ;;; syringe-test.el ends here
