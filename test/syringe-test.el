@@ -1897,5 +1897,211 @@ pullRequestReviewThreadId:$thread,body:$text}){comment{id}}}"
                             (syringe-github-resolve directory "T" t)))
                      "GitHub refused: no such thread")))))
 
+;;;; GitHub
+
+;; These tests have a fake GitHub: the functions that reach GitHub are
+;; replaced, and one made-up pull request is kept in a variable.
+
+(defvar syringe-test-pull nil
+  "The pull request that the fake GitHub has; see `syringe-github--pull-request'.")
+
+(defvar syringe-test-wrote nil
+  "What was written to the fake GitHub, newest first, each (WHAT . ARGUMENTS).")
+
+(defvar syringe-test-refuse nil
+  "If non-nil, the fake GitHub refuses to add a thread to a line, and says this.")
+
+(defun syringe-test-comment (id author body &optional state)
+  "Return a comment with ID, AUTHOR, BODY and STATE, written a day ago."
+  (syringe--comment-create
+   :id id :author author :body body :state (or state 'submitted)
+   :time (format-time-string "%FT%TZ" (time-subtract nil 86400) t)
+   :url (concat "https://example.com/" id)))
+
+(defun syringe-test-thread (id line text comments &rest slots)
+  "Return a thread ID about LINE of src/main.rs, which reads TEXT.
+COMMENTS are its comments.  SLOTS are more of its slots; with :side
+`left' there, it is about a removed line."
+  (apply #'syringe--thread-create
+         ;; Of a slot that is given twice, the first one counts.
+         (append slots
+                 (list :id id :path "src/main.rs" :side 'right :line line
+                       :text text :commit "c0ffee" :comments comments
+                       :hunk (concat "@@ -1 +1 @@\n"
+                                     (if (eq (plist-get slots :side) 'left)
+                                         "-"
+                                       "+")
+                                     text)))))
+
+(defun syringe-test-make-pull ()
+  "Return the pull request that the fake GitHub starts with.
+Thread T1 is on the reworded line 10, which the diff and the code
+have.  T2 is on line 20, which only the code has.  T3 is on the
+removed line 40.  T4 is on a line that is nowhere."
+  (list :id "PULL" :title "Rework" :body "Why." :state 'open
+        :url "https://example.com/pull" :author "anna" :viewer "me"
+        :head (string-trim (syringe-test-git "rev-parse" "HEAD"))
+        :base (string-trim (syringe-test-git "rev-parse" "HEAD~1"))
+        :commits (list (cons (string-trim (syringe-test-git "rev-parse" "HEAD"))
+                             "two"))
+        :review nil
+        :comments (list (syringe--comment-create
+                         :id "G1" :author "bob" :body "A general comment."
+                         :time "2026-11-29T10:00:00Z"
+                         :url "https://example.com/G1")
+                        (syringe-test-comment "R1" "piodul" "Fine." 'approved))
+        :threads
+        (list (syringe-test-thread
+               "T1" 10 (syringe-test-line 10 "CHANGED ten")
+               (list (syringe-test-comment "C1" "piodul" "Why ten?")
+                     (syringe-test-comment "C2" "anna" "Because.")))
+              (syringe-test-thread
+               "T2" 20 (syringe-test-line 20)
+               (list (syringe-test-comment "C3" "piodul" "And twenty?")))
+              (syringe-test-thread
+               "T3" 40 (syringe-test-line 40)
+               (list (syringe-test-comment "C4" "bob" "Why remove it?"))
+               :side 'left)
+              (syringe-test-thread
+               "T4" 30 "fn nowhere() {}"
+               (list (syringe-test-comment "C5" "piodul" "Gone."))
+               :outdated t))))
+
+(defun syringe-test-find-thread (id)
+  "Return thread ID of the fake GitHub."
+  (seq-find (lambda (thread) (equal id (syringe-thread-id thread)))
+            (plist-get syringe-test-pull :threads)))
+
+(defun syringe-test-call-with-pull-request (function)
+  "Call FUNCTION in a scratch repository whose commit is in a pull request.
+The pull request is number 12 of the fake GitHub."
+  (syringe-test-with-repository
+    (let ((syringe-test-pull (syringe-test-make-pull))
+          (syringe-test-wrote nil)
+          (syringe-test-refuse nil)
+          (count 0))
+      (cl-letf* ((wrote (lambda (&rest what) (push what syringe-test-wrote)))
+                 (mine (lambda (text)
+                         (syringe-test-comment (format "NEW%d" (cl-incf count))
+                                               "me" text 'pending)))
+                 (comments (lambda ()
+                             (mapcan (lambda (thread)
+                                       (copy-sequence
+                                        (syringe-thread-comments thread)))
+                                     (plist-get syringe-test-pull :threads))))
+                 ;; Nobody reads the terminal of the tests; drawing the
+                 ;; frame on it again and again would fill it up.
+                 ((symbol-function 'redisplay) #'ignore)
+                 ((symbol-function 'syringe-github-find)
+                  (lambda (_directory commit on-done)
+                    (funcall wrote 'find commit)
+                    (funcall on-done '((12 . "Rework")))))
+                 ((symbol-function 'syringe-github-load)
+                  (lambda (_directory _number on-done)
+                    (funcall on-done t (copy-sequence syringe-test-pull))))
+                 ((symbol-function 'syringe-github-start-review)
+                  (lambda (_directory pull)
+                    (funcall wrote 'start-review pull)
+                    (plist-put syringe-test-pull :review "REVIEW")
+                    "REVIEW"))
+                 ((symbol-function 'syringe-github-add-thread)
+                  (lambda (_directory review path line side text)
+                    (funcall wrote 'add-thread review path line side text)
+                    (when (and line syringe-test-refuse)
+                      (error "GitHub refused: %s" syringe-test-refuse))
+                    (let* ((left (eq side 'left))
+                           (reads (and line
+                                       (nth (1- line)
+                                            (split-string
+                                             (syringe-test-git
+                                              "show"
+                                              (concat (if left "HEAD~1:" "HEAD:")
+                                                      path))
+                                             "\n"))))
+                           (comment (funcall mine text)))
+                      (plist-put
+                       syringe-test-pull :threads
+                       (append (plist-get syringe-test-pull :threads)
+                               (list (syringe--thread-create
+                                      :id (concat "T-" (syringe-comment-id
+                                                        comment))
+                                      :path path :side side :line line
+                                      :text reads :commit "c0ffee"
+                                      :comments (list comment))))))))
+                 ((symbol-function 'syringe-github-reply)
+                  (lambda (_directory review thread text)
+                    (funcall wrote 'reply review thread text)
+                    (let ((thread (syringe-test-find-thread thread)))
+                      (setf (syringe-thread-comments thread)
+                            (append (syringe-thread-comments thread)
+                                    (list (funcall mine text)))))))
+                 ((symbol-function 'syringe-github-edit)
+                  (lambda (_directory comment text)
+                    (funcall wrote 'edit comment text)
+                    (setf (syringe-comment-body
+                           (seq-find (lambda (this)
+                                       (equal comment (syringe-comment-id this)))
+                                     (funcall comments)))
+                          text)))
+                 ((symbol-function 'syringe-github-delete)
+                  (lambda (_directory comment)
+                    (funcall wrote 'delete comment)
+                    (dolist (thread (plist-get syringe-test-pull :threads))
+                      (setf (syringe-thread-comments thread)
+                            (seq-remove (lambda (this)
+                                          (equal comment
+                                                 (syringe-comment-id this)))
+                                        (syringe-thread-comments thread))))
+                    (plist-put syringe-test-pull :threads
+                               (seq-filter #'syringe-thread-comments
+                                           (plist-get syringe-test-pull
+                                                      :threads)))))
+                 ((symbol-function 'syringe-github-resolve)
+                  (lambda (_directory thread resolve)
+                    (funcall wrote 'resolve thread resolve)
+                    (setf (syringe-thread-resolved
+                           (syringe-test-find-thread thread))
+                          (and resolve "me"))))
+                 ((symbol-function 'syringe-github-submit)
+                  (lambda (_directory pull review verdict summary)
+                    (funcall wrote 'submit pull review verdict summary)
+                    (dolist (comment (funcall comments))
+                      (setf (syringe-comment-state comment) 'submitted))
+                    (plist-put syringe-test-pull :review nil))))
+        (funcall function)))))
+
+(defmacro syringe-test-with-pull-request (&rest body)
+  "Run BODY in a scratch repository whose commit is in a pull request.
+See `syringe-test-call-with-pull-request'."
+  (declare (indent 0) (debug t))
+  `(syringe-test-call-with-pull-request (lambda () ,@body)))
+
+(defun syringe-test-threads (buffer)
+  "Return where the threads are in BUFFER, as (LINE ID...) from the top."
+  (with-current-buffer buffer
+    (mapcar (lambda (overlay)
+              (cons (line-number-at-pos (overlay-start overlay) t)
+                    (mapcar #'syringe-thread-id
+                            (overlay-get overlay 'syringe-threads))))
+            (syringe--thread-overlays))))
+
+(defun syringe-test-thread-frame (id)
+  "Return the frame that shows thread ID under the selected window, or nil."
+  (seq-find (lambda (frame)
+              (and (frame-visible-p frame)
+                   (equal id (frame-parameter frame 'syringe-thread))
+                   (eq (frame-selected-window (syringe--main-frame))
+                       (frame-parameter frame 'syringe-window))))
+            syringe--thread-frames))
+
+(defun syringe-test-text ()
+  "Return the text of the current buffer."
+  (buffer-substring-no-properties (point-min) (point-max)))
+
+(defun syringe-test-reload ()
+  "Load the pull request from the fake GitHub again."
+  (with-current-buffer syringe--diff-buffer
+    (syringe-github-refresh)))
+
 (provide 'syringe-test)
 ;;; syringe-test.el ends here
