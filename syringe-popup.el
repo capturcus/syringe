@@ -87,6 +87,9 @@ is part of the height."
 (defvar syringe--popup nil
   "The frame that shows a conversation over the windows, or nil.")
 
+(defvar syringe--popup-from nil
+  "The frame that the cursor was in before it last went into the popup.")
+
 (defvar syringe--followed nil
   "Where point was when `syringe--follow' last looked; see `syringe--place'.")
 
@@ -211,12 +214,26 @@ The cursor stays where it is.  Return the popup."
     (make-frame-visible syringe--popup)
     syringe--popup))
 
+(defun syringe--popup-enter (popup)
+  "Put the cursor into POPUP, the popup, and note where it comes from."
+  (unless (syringe--in-popup-p)
+    (setq syringe--popup-from (selected-frame)))
+  (select-frame-set-input-focus popup)
+  ;; If the cursor was in the popup already, this is what makes the
+  ;; buffer that the popup shows the current one.
+  (select-window (frame-root-window popup)))
+
 (defun syringe--popup-hide ()
   "Take the popup off the screen.
-If the cursor is in it, the cursor goes back to the main frame."
+If the cursor is in it, the cursor goes back to the frame that it
+came from: the main frame, or the frame of a thread."
   (when (frame-live-p syringe--popup)
     (when (syringe--in-popup-p)
-      (select-frame-set-input-focus (frame-parent syringe--popup)))
+      (select-frame-set-input-focus
+       (if (and (frame-live-p syringe--popup-from)
+                (frame-visible-p syringe--popup-from))
+           syringe--popup-from
+         (frame-parent syringe--popup))))
     (make-frame-invisible syringe--popup)))
 
 (defun syringe--popup-yield ()

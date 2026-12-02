@@ -262,11 +262,7 @@ stopping the robot does not take the message back."
 
 (defun syringe--open-chat (conversation)
   "Show CONVERSATION in the popup and go there."
-  (let ((popup (syringe--popup-show conversation)))
-    (select-frame-set-input-focus popup)
-    ;; If the cursor was in the popup already, this is what makes the
-    ;; buffer of the conversation the current one.
-    (select-window (frame-root-window popup)))
+  (syringe--popup-enter (syringe--popup-show conversation))
   (goto-char (point-max))
   (syringe--mark-read conversation))
 
