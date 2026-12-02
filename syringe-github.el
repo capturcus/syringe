@@ -355,6 +355,8 @@ many of your comments are pending."
                              (length (syringe--unseen))
                              (length (syringe--pending-comments)))
                      'face 'syringe-pull-request
+                     ;; The diff is fontified, which takes `face' away.
+                     'font-lock-face 'syringe-pull-request
                      'syringe-status t))))))))
 
 (defun syringe--shown-diff ()

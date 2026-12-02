@@ -90,7 +90,7 @@ It goes away with the next key."
 
 (syringe--face syringe-pull-request
   "Face of the line about the pull request above the diff."
-  :weight bold)
+  :background "gold" :foreground "black" :weight bold :extend t)
 
 (syringe--face syringe-thread-author
   "Face of the name of who wrote a comment of a pull request."
