@@ -17,8 +17,9 @@
 ;;;; GitHub: writing
 
 ;; Nothing here reaches other people: a comment is saved in your
-;; pending review, which GitHub shows only to you.  After everything
-;; that is written, the pull request is loaded again.
+;; pending review, which GitHub shows only to you.  Resolving a thread
+;; is the exception.  After everything that is written, the pull
+;; request is loaded again.
 
 (defun syringe--pending-review ()
   "Return the name of your pending review, starting one if you have none."
@@ -266,6 +267,24 @@ On a thread that is not saved yet, give the thread up."
           ((y-or-n-p "Delete this pending comment? ")
            (syringe-github-delete syringe--root (syringe-comment-id comment))
            (syringe--github-load)))))
+
+(defun syringe-resolve-thread ()
+  "Resolve the thread at point or under the current line, or reopen it.
+This takes effect on GitHub at once."
+  (interactive)
+  (let* ((thread (or (syringe--thread-here)
+                     (user-error "There is no thread here")))
+         (resolve (not (syringe-thread-resolved thread))))
+    (when (syringe--draft-p thread)
+      (user-error "This thread is not saved yet"))
+    (syringe-github-resolve syringe--root (syringe-thread-id thread) resolve)
+    ;; GitHub does not tell who reopened a thread; note here that it
+    ;; was you, so that it is no news.
+    (syringe--see (list :slot :threads
+                        :id (syringe-thread-id thread)
+                        :value (list resolve (syringe-thread-outdated thread))
+                        :seen nil))
+    (syringe--github-load)))
 
 (provide 'syringe-comments)
 ;;; syringe-comments.el ends here
