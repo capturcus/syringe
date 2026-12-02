@@ -2766,5 +2766,53 @@ Comment on the whole file instead"
     (syringe-github-quit)
     (should-not (equal (buffer-name) syringe--view-buffer))))
 
+(ert-deftest syringe-test-comment-links ()
+  "The name of a file in a comment is a link, with a line or without one."
+  (syringe-test-with-pull-request
+    (plist-put syringe-test-pull :body "Start in notes.txt.")
+    (setf (syringe-comment-body
+           (car (syringe-thread-comments (syringe-test-find-thread "T1"))))
+          "As in `src/\u200bmain.rs:20`.  See notes.txt, not nowhere.rs or \
+src; e.g. <b>src/main.rs</b>.")
+    (syringe-test-start)
+    (syringe-test-in-code "src/main.rs" 10)
+    (syringe-open-thread)
+    ;; Only what names a file of the repository is a link.
+    (let ((links nil))
+      (goto-char (point-min))
+      (while (forward-button 1 nil nil t)
+        (push (button-label (button-at (point))) links))
+      (should (equal (nreverse links)
+                     '("src/main.rs:20" "notes.txt" "src/main.rs"))))
+    ;; The commands of a conversation move between the links.
+    (goto-char (point-max))
+    (syringe-next-link)
+    (should (equal (button-label (button-at (point))) "src/main.rs:20"))
+    (syringe-previous-link)
+    (should (equal (button-label (button-at (point))) "src/main.rs"))
+    ;; The comment has been seen now and is dimmed; a link in it still
+    ;; looks like one.
+    (should (equal (get-text-property (point) 'face) '(button shadow)))
+    ;; RET on a link leads out of the thread, to the line.
+    (syringe-next-link)
+    (syringe-github-visit)
+    (should-not (frame-parent))
+    (should (eq (current-buffer) (syringe-test-main)))
+    (should (= (line-number-at-pos nil t) 20))
+    ;; A link without a line leads to the file, where the cursor was
+    ;; in it.  The description of the pull request has links too.
+    (with-current-buffer (find-file-noselect (syringe-test-path "notes.txt"))
+      (goto-char (syringe--line-start 1)))
+    (syringe-pull-request)
+    (goto-char (point-min))
+    (syringe-next-link)
+    (should (equal (button-label (button-at (point))) "notes.txt"))
+    (should (equal (buffer-substring-no-properties (pos-bol) (pos-eol))
+                   "Start in notes.txt."))
+    (syringe-github-visit)
+    (should (file-equal-p buffer-file-name (syringe-test-path "notes.txt")))
+    (should (= (line-number-at-pos nil t) 2))
+    (should (eq (syringe--window-role (selected-window)) 'code))))
+
 (provide 'syringe-test)
 ;;; syringe-test.el ends here
