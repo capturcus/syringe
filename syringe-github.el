@@ -1,0 +1,405 @@
+;;; syringe-github.el --- The pull request of a review  -*- lexical-binding: t; -*-
+
+;;; Commentary:
+
+;; Part of syringe; see syringe.el.
+;;
+;; This part has what is kept of the pull request of a review: what you
+;; have seen of it and when it is loaded.
+
+;;; Code:
+
+(require 'syringe-core)
+(require 'syringe-gh)
+
+;; These are defined in parts that are loaded after this one.
+(declare-function syringe--forget-pull-request "syringe-threads" ())
+(declare-function syringe--github-show "syringe-threads" ())
+
+;;;; GitHub: the pull request
+
+;; A review can show the pull request that its commit belongs to.  What
+;; GitHub knows about the pull request is loaded as a whole, and loaded
+;; again after everything that is changed from here; the functions that
+;; talk to GitHub are in syringe-gh.el.  Two things are kept
+;; on this side, for the whole pull request and not for one review:
+;; what you have seen of it, and which threads you folded or unfolded
+;; by hand.
+
+(defvar-local syringe--thread nil
+  "The thread that this buffer shows in a window of its own.")
+
+(defvar-local syringe--rows nil
+  "How many lines this buffer takes in a window, as (WIDTH . LINES), or nil.")
+
+(defun syringe--viewer ()
+  "Return your login on GitHub."
+  (plist-get syringe--pull-request :viewer))
+
+(defun syringe--threads ()
+  "Return the threads of the pull request."
+  (plist-get syringe--pull-request :threads))
+
+(defun syringe--all-comments ()
+  "Return every comment of the pull request, each as (COMMENT . THREAD).
+THREAD is nil for a general comment and for the summary of a review."
+  (append (mapcar #'list (plist-get syringe--pull-request :comments))
+          (cl-loop for thread in (plist-get syringe--pull-request :threads)
+                   append (mapcar (lambda (comment) (cons comment thread))
+                                  (syringe-thread-comments thread)))))
+
+(defun syringe--pending-comments ()
+  "Return your comments that are not submitted yet."
+  (cl-loop for (comment . nil) in (syringe--all-comments)
+           when (eq (syringe-comment-state comment) 'pending)
+           collect comment))
+
+(defun syringe--thread-title (thread)
+  "Return where THREAD is, such as \"src/main.c:42\".
+For a thread about several lines that is \"src/main.c:40-42\"."
+  (concat (syringe-thread-path thread)
+          (and (syringe-thread-start thread)
+               (format ":%d-" (syringe-thread-start thread)))
+          (and (syringe-thread-line thread)
+               (format (if (syringe-thread-start thread) "%d" ":%d")
+                       (syringe-thread-line thread)))
+          (and (eq (syringe-thread-side thread) 'left) " (removed)")))
+
+(defun syringe--github-buffers ()
+  "Return the buffers that show a thread or the view of the pull request."
+  (seq-filter (lambda (buffer)
+                (with-current-buffer buffer
+                  (derived-mode-p 'syringe-github-mode)))
+              (buffer-list)))
+
+;;;; GitHub: what you have seen
+
+;; When a pull request is loaded, it is compared with what you have
+;; seen of it.  Each difference is a change.  A change becomes seen
+;; when the cursor reaches it, and what you have seen is then brought
+;; up to date, so that the next load does not report it again.
+
+(defun syringe--comment-digest (comment)
+  "Return a string that differs when the text or the state of COMMENT does."
+  (md5 (format "%s %s"
+               (syringe-comment-state comment)
+               (syringe-comment-body comment))))
+
+(defun syringe--find-changes ()
+  "Return how the pull request differs from what you have seen of it.
+The value is a list of changes.  A change is a property list:
+
+  :kind    what happened: `thread', `reply', `comment' or `review' for
+           something new, `edited', `deleted', `dismissed', `resolved',
+           `reopened', `outdated', `commits', `described', or the new
+           state of the pull request, such as `merged'
+  :who     the login of who did it, if GitHub tells
+  :thread  the thread that it happened in, or nil
+  :slot, :id and :value
+           what to put into `syringe--seen' once you have seen the
+           change; see `syringe--see'
+  :seen    non-nil once you have seen it
+
+What you have never seen anything of is noted as seen without a
+change: the newest commit, the state and the description of a pull
+request that is loaded for the first time, and the state of a thread
+that is new."
+  (let* ((pull syringe--pull-request)
+         (changes nil)
+         (change (lambda (kind who slot id value &optional thread)
+                   (push (list :kind kind :who who :thread thread
+                               :slot slot :id id :value value :seen nil)
+                         changes))))
+    (pcase-dolist (`(,slot ,kind ,value ,who)
+                   `((:head commits ,(plist-get pull :head)
+                            ,(plist-get pull :author))
+                     (:state ,(plist-get pull :state) ,(plist-get pull :state)
+                             nil)
+                     (:text described
+                            ,(md5 (concat (plist-get pull :title) "\n"
+                                          (plist-get pull :body)))
+                            ,(plist-get pull :author))))
+      (cond ((not (plist-get syringe--seen slot))
+             (setq syringe--seen (plist-put syringe--seen slot value)))
+            ((not (equal value (plist-get syringe--seen slot)))
+             (funcall change kind who slot nil value))))
+    (let ((now (syringe--all-comments)))
+      (pcase-dolist (`(,comment . ,thread) now)
+        (let* ((id (syringe-comment-id comment))
+               (digest (syringe--comment-digest comment))
+               (seen (cdr (assoc id (plist-get syringe--seen :comments))))
+               (kind (cond ((equal digest (nth 1 seen)) nil)
+                           ((eq (syringe-comment-state comment) 'dismissed)
+                            'dismissed)
+                           (seen 'edited)
+                           ((null thread)
+                            (if (syringe-comment-state comment)
+                                'review
+                              'comment))
+                           ((eq comment (car (syringe-thread-comments thread)))
+                            'thread)
+                           (t 'reply))))
+          (when kind
+            (funcall change kind (syringe-comment-author comment) :comments id
+                     (list (syringe-comment-author comment) digest
+                           (and thread (syringe-thread-id thread)))
+                     thread))))
+      (pcase-dolist (`(,id ,author ,_digest ,thread)
+                     (plist-get syringe--seen :comments))
+        (unless (seq-some (lambda (pair)
+                            (equal id (syringe-comment-id (car pair))))
+                          now)
+          (funcall change 'deleted author :comments id nil
+                   (seq-find (lambda (this)
+                               (equal thread (syringe-thread-id this)))
+                             (plist-get pull :threads))))))
+    (dolist (thread (plist-get pull :threads))
+      (let* ((id (syringe-thread-id thread))
+             (seen (assoc id (plist-get syringe--seen :threads)))
+             (resolved (syringe-thread-resolved thread))
+             (value (list (and resolved t) (syringe-thread-outdated thread))))
+        (cond ((null seen)
+               (setq syringe--seen
+                     (plist-put syringe--seen :threads
+                                (cons (cons id value)
+                                      (plist-get syringe--seen :threads)))))
+              ((not (eq (nth 1 seen) (car value)))
+               (funcall change (if resolved 'resolved 'reopened) resolved
+                        :threads id value thread))
+              ((and (nth 1 value) (not (nth 2 seen)))
+               (funcall change 'outdated nil :threads id value thread)))))
+    (nreverse changes)))
+
+(defun syringe--see (change)
+  "Note that you have seen CHANGE, so that it is no news any more."
+  (let* ((slot (plist-get change :slot))
+         (id (plist-get change :id))
+         (value (plist-get change :value))
+         (old (plist-get syringe--seen slot)))
+    (setq syringe--seen
+          (plist-put syringe--seen slot
+                     (if id
+                         ;; A deleted comment has no value: it is forgotten.
+                         (append (and value (list (cons id value)))
+                                 (assoc-delete-all id old))
+                       value)))
+    (plist-put change :seen t)))
+
+(defun syringe--note-changes ()
+  "Work out what is news in the pull request that was just loaded.
+What you did yourself is no news and is noted as seen.  A thread that
+has news which the load before did not have is not kept folded by
+hand any more."
+  (let ((before syringe--changes))
+    (setq syringe--changes nil)
+    (dolist (change (syringe--find-changes))
+      (if (equal (plist-get change :who) (syringe--viewer))
+          (syringe--see change)
+        (push change syringe--changes)
+        (when-let* ((thread (plist-get change :thread))
+                    ((not (seq-some
+                           (lambda (old)
+                             (and (eq (plist-get old :kind)
+                                      (plist-get change :kind))
+                                  (equal (plist-get old :id)
+                                         (plist-get change :id))))
+                           before))))
+          (setq syringe--folds
+                (assoc-delete-all (syringe-thread-id thread) syringe--folds)))))
+    (setq syringe--changes (nreverse syringe--changes))))
+
+(defun syringe--unseen ()
+  "Return the changes that you have not seen yet."
+  (seq-remove (lambda (change) (plist-get change :seen)) syringe--changes))
+
+(defun syringe--thread-changes (thread)
+  "Return the changes that happened in THREAD."
+  (seq-filter (lambda (change) (eq thread (plist-get change :thread)))
+              syringe--changes))
+
+(defun syringe--change-label (change)
+  "Return the words that say what CHANGE is."
+  (let ((who (plist-get change :who)))
+    (pcase (plist-get change :kind)
+      ('thread "new thread")
+      ('reply "new reply")
+      ('comment "new comment")
+      ('review "new review")
+      ('edited "edited")
+      ('dismissed "dismissed")
+      ('deleted (format "a comment of %s was deleted" who))
+      ('resolved (format "resolved by %s" who))
+      ('reopened "reopened")
+      ('outdated "outdated")
+      ('commits "new commits")
+      ('described "the title or the description was edited")
+      (state (format "the pull request is %s now" state)))))
+
+(defun syringe--folded-p (thread)
+  "Return non-nil if THREAD is shown folded, in one line.
+That is as you left it by hand.  Else a resolved thread is folded,
+unless the last load brought news of it."
+  (let ((by-hand (assoc (syringe-thread-id thread) syringe--folds)))
+    (if by-hand
+        (cdr by-hand)
+      (and (syringe-thread-resolved thread)
+           (not (syringe--thread-changes thread))))))
+
+;;;; GitHub: loading the pull request
+
+(defun syringe--show-status ()
+  "Show the line about the pull request above the diff.
+It stands under the messages of the commits.  It has the title of
+the pull request and says how many changes you have not seen and how
+many of your comments are pending."
+  (when-let* ((buffer (get-buffer syringe--diff-buffer)))
+    (with-current-buffer buffer
+      (save-excursion
+        (let ((inhibit-read-only t))
+          (goto-char (point-min))
+          (when-let* ((status (text-property-search-forward 'syringe-status)))
+            (delete-region (prop-match-beginning status)
+                           (prop-match-end status)))
+          (when syringe--pull-request
+            (goto-char (point-min))
+            (when (re-search-forward "^diff --git " nil 'move)
+              (goto-char (pos-bol)))
+            (insert (propertize
+                     (format "Pull request #%d: %s  (%d unseen, %d pending)\n"
+                             syringe--pull-number
+                             (plist-get syringe--pull-request :title)
+                             (length (syringe--unseen))
+                             (length (syringe--pending-comments)))
+                     'face 'bold
+                     'syringe-status t))))))))
+
+(defun syringe--shown-diff ()
+  "Return the diff that the current buffer shows.
+That is its text without the line about the pull request."
+  (save-restriction
+    (widen)
+    (let ((status (text-property-any (point-min) (point-max)
+                                     'syringe-status t)))
+      (concat (buffer-substring-no-properties (point-min)
+                                              (or status (point-max)))
+              (and status
+                   (buffer-substring-no-properties
+                    (next-single-property-change status 'syringe-status
+                                                 nil (point-max))
+                    (point-max)))))))
+
+(defun syringe--take-pull-request (number)
+  "Make pull request NUMBER the one of the open review.
+What is kept about it comes back: what you have seen and what you
+folded."
+  (setq syringe--pull-number number)
+  (let ((data (syringe--read-data (syringe--pull-file))))
+    (setq syringe--seen (plist-get data :seen)
+          syringe--folds (plist-get data :folds))))
+
+(defun syringe--github-load ()
+  "Load the pull request of the review from GitHub, in the background.
+When it has arrived, show it, and say how many changes are unseen."
+  (when syringe--pull-number
+    (let ((file syringe--file)
+          (number syringe--pull-number))
+      (syringe-github-load
+       syringe--root number
+       (lambda (ok pull)
+         ;; The review may have been closed in the meantime.
+         (when (and (equal file syringe--file)
+                    (eql number syringe--pull-number))
+           (if (not ok)
+               (message "Syringe: pull request #%d could not be loaded: %s"
+                        number pull)
+             (setq syringe--pull-request pull)
+             (syringe--note-changes)
+             (setq syringe--seen
+                   (plist-put syringe--seen :commits
+                              (mapcar #'car (plist-get pull :commits))))
+             (syringe--github-show)
+             (syringe--save)
+             (message "Syringe: pull request #%d has %d unseen changes"
+                      number (length (syringe--unseen))))))))))
+
+(defun syringe--github-find ()
+  "Ask GitHub which pull requests have the commit of the review; take one.
+Of several, keep the one that the review has already; if it has none
+of them, ask which one to take.  If GitHub knows none, keep the one
+that the review has.  The answer comes in the background."
+  (let* ((file syringe--file)
+         (take (lambda (number)
+                 (when (and number (equal file syringe--file))
+                   (unless (eql number syringe--pull-number)
+                     (syringe--choose-pull-request number))
+                   (syringe--github-load)))))
+    (syringe-github-find
+     syringe--root (plist-get syringe--about :commit)
+     (lambda (found)
+       (cond ((or (null found) (assq syringe--pull-number found))
+              (funcall take syringe--pull-number))
+             ((null (cdr found))
+              (funcall take (caar found)))
+             (t
+              ;; Not from within the process that brought the answer:
+              ;; this asks a question.
+              (run-at-time
+               0 nil
+               (lambda ()
+                 (funcall take
+                          (car (syringe--choose
+                                "Pull request: " found
+                                (lambda (pull)
+                                  (format "#%d %s"
+                                          (car pull) (cdr pull))))))))))))))
+
+(defun syringe--choose-pull-request (number)
+  "Show pull request NUMBER in this repository from now on, or none with nil."
+  (syringe--save)
+  (syringe--forget-pull-request)
+  (let ((file (syringe--github-file "chosen.eld")))
+    (make-directory (file-name-directory file) t)
+    (syringe--write-data file (if number (list :number number) (list :off t))))
+  (when number
+    (syringe--take-pull-request number)))
+
+(defun syringe-choose-pull-request (number)
+  "Show pull request NUMBER in the reviews of this repository, and load it.
+With NUMBER nil, show none and do not look for one any more.
+Interactively, ask for the number; RET alone means none."
+  (interactive
+   (list (let ((typed (read-string
+                       "Pull request number (none: turn GitHub off): ")))
+           (unless (string-blank-p typed)
+             (string-to-number typed)))))
+  (unless syringe--file
+    (user-error "No review is open"))
+  (syringe--choose-pull-request number)
+  (syringe--github-load))
+
+(defun syringe--github-open ()
+  "Take up the pull request of the review that was just opened.
+That is the pull request that this repository last showed, if the
+commit of the review is known to be one of its commits.  Else GitHub
+is asked which pull requests have the commit."
+  (let* ((chosen (syringe--read-data (syringe--github-file "chosen.eld")))
+         (number (plist-get chosen :number)))
+    (unless (plist-get chosen :off)
+      (when number
+        (syringe--take-pull-request number))
+      (if (member (plist-get syringe--about :commit)
+                  (plist-get syringe--seen :commits))
+          (syringe--github-load)
+        (syringe--github-find)))))
+
+(defun syringe--github-refresh ()
+  "Load the pull request of the review again, or look for one if it has none."
+  (cond (syringe--pull-number
+         (syringe--github-load))
+        ((not (plist-get (syringe--read-data
+                          (syringe--github-file "chosen.eld"))
+                         :off))
+         (syringe--github-find))))
+
+(provide 'syringe-github)
+;;; syringe-github.el ends here

@@ -90,6 +90,8 @@
 (require 'syringe-diff)
 (require 'syringe-robot)
 (require 'syringe-reviews)
+(require 'syringe-github)
+(require 'syringe-threads)
 
 (defvar syringe--revision-history nil
   "The revisions that were typed to start a review, the newest first.")

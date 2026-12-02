@@ -21,10 +21,8 @@
 (defun syringe--main-frame ()
   "Return the frame with the diff and the code.
 That is the selected frame, or its parent while the cursor is in the
-popup."
-  (if (syringe--in-popup-p)
-      (frame-parent)
-    (selected-frame)))
+popup or in the frame of a thread."
+  (or (frame-parent) (selected-frame)))
 
 (defun syringe--window-role (window)
   "Return what WINDOW shows: `diff', `code', or nil.
@@ -212,6 +210,8 @@ The cursor stays where it is.  Return the popup."
                         (with-current-buffer buffer (point-max))))
     (syringe--popup-place)
     (make-frame-visible syringe--popup)
+    ;; Over the frames of the threads.
+    (raise-frame syringe--popup)
     syringe--popup))
 
 (defun syringe--popup-enter (popup)

@@ -13,6 +13,10 @@
 (require 'syringe-diff)
 (require 'syringe-robot)
 
+;; These are defined in parts that are loaded after this one.
+(declare-function syringe--forget-pull-request "syringe-threads" ())
+(declare-function syringe--github-open "syringe-github" ())
+
 ;;;; Saved reviews
 
 ;; A review is two files in the directory syringe inside the
@@ -51,7 +55,8 @@ The newest comes first."
           syringe--waiting nil)
     (when (process-live-p process)
       (delete-process process))
-    (mapc #'syringe--drop conversations)))
+    (mapc #'syringe--drop conversations)
+    (syringe--forget-pull-request)))
 
 (defun syringe--new-review (root diff kind commit)
   "Start a review of DIFF, a diff of the repository at ROOT.
@@ -76,6 +81,7 @@ the commit that is checked out, which the review belongs to."
                 :commit commit
                 :head (syringe--git root "log" "-1" "--format=%h %s")))
     (syringe--fill-diff-buffer diff root)
+    (syringe--github-open)
     (syringe--start-session)
     (syringe--save)))
 
@@ -102,6 +108,7 @@ saved; the dots are put where the lines of the conversations are now."
       (with-current-buffer buffer
         (when (syringe--in-review-p)
           (syringe--settle-buffer t))))
+    (syringe--github-open)
     ;; The robot had not finished reading the diff when the review closed.
     (unless (eq syringe--session-state 'ready)
       (syringe--start-session))))

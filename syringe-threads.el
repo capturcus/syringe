@@ -1,0 +1,764 @@
+;;; syringe-threads.el --- Review threads under their lines  -*- lexical-binding: t; -*-
+
+;;; Commentary:
+
+;; Part of syringe; see syringe.el.
+;;
+;; This part draws a review thread, and puts the threads of a pull
+;; request under their lines in the diff and in the live code.
+
+;;; Code:
+
+(require 'syringe-core)
+(require 'syringe-popup)
+(require 'syringe-dots)
+(require 'syringe-diff)
+(require 'syringe-github)
+
+(defface syringe-thread-author '((t :weight bold))
+  "Face of the name of who wrote a comment of a pull request."
+  :group 'syringe)
+
+(defface syringe-thread-resolved '((t :foreground "SeaGreen"))
+  "Face of a thread of a pull request that is resolved."
+  :group 'syringe)
+
+(defface syringe-thread-outdated '((t :foreground "gray50"))
+  "Face of a thread of a pull request that GitHub calls outdated."
+  :group 'syringe)
+
+(defface syringe-thread-pending '((t :foreground "orange"))
+  "Face of the word that marks a comment of yours as not submitted yet."
+  :group 'syringe)
+
+(defface syringe-thread-news '((t :foreground "magenta" :weight bold))
+  "Face of what tells of a change of a pull request that you have not seen."
+  :group 'syringe)
+
+;;;; GitHub: how a thread and the view are drawn
+
+;; A thread is drawn in a buffer of its own, which a small window under
+;; the line of the thread shows.  All of the text is read-only.
+
+(define-derived-mode syringe-github-mode nil "Syringe-GitHub"
+  "Major mode for what GitHub says about a pull request.
+It is the mode of the window of a thread."
+  (setq-local truncate-lines nil)
+  (add-hook 'after-change-functions
+            (lambda (&rest _) (setq syringe--rows nil)) nil t)
+  (add-hook 'post-command-hook #'syringe--github-after-command nil t))
+
+(defun syringe--age (time)
+  "Return how long ago TIME was, in words such as \"2 days ago\".
+TIME is a time as GitHub prints it."
+  (let* ((seconds (float-time (time-since (date-to-time time))))
+         (count (floor (cond ((< seconds 3600) (/ seconds 60))
+                             ((< seconds 86400) (/ seconds 3600))
+                             (t (/ seconds 86400)))))
+         (unit (cond ((< seconds 3600) "minute")
+                     ((< seconds 86400) "hour")
+                     (t "day"))))
+    (format "%d %s%s ago" count unit (if (= count 1) "" "s"))))
+
+(defun syringe--insert (text &rest properties)
+  "Insert TEXT with PROPERTIES as text that cannot be changed."
+  (insert (apply #'propertize text
+                 'read-only t
+                 'front-sticky '(read-only)
+                 properties)))
+
+(defun syringe--thread-face (thread)
+  "Return the face that tells the state of THREAD, or nil for an open one."
+  (cond ((syringe-thread-resolved thread) 'syringe-thread-resolved)
+        ((syringe-thread-outdated thread) 'syringe-thread-outdated)))
+
+(defun syringe--news-face (change)
+  "Return the face of the words that tell of CHANGE."
+  (if (plist-get change :seen) 'shadow 'syringe-thread-news))
+
+(defconst syringe--html-rules
+  `(("<a[ \t\n][^<>]*href=\"\\([^\"]*\\)\"[^<>]*>\\(.*?\\)</a>" . "[\\2](\\1)")
+    ("<img[ \t\n][^<>]*alt=\"\\([^\"]*\\)\"[^<>]*>" . "\\1")
+    ("<br[ \t]*/?>\n?" . "\n")
+    ("</?\\(?:strong\\|b\\)>" . "**")
+    ("</?\\(?:em\\|i\\)>" . "*")
+    ("</?code>" . "`")
+    ("<li\\(?:[ \t\n][^<>]*\\)?>" . "- ")
+    ;; Any other <word> is left as it is written: it is more likely
+    ;; code than HTML.
+    (,(concat "</?"
+              (regexp-opt
+               '("a" "abbr" "b" "blockquote" "br" "caption" "cite" "code"
+                 "dd" "del" "details" "dfn" "div" "dl" "dt" "em" "figcaption"
+                 "figure" "h1" "h2" "h3" "h4" "h5" "h6" "hr" "i" "img" "ins"
+                 "kbd" "li" "mark" "ol" "p" "picture" "pre" "q" "s" "samp"
+                 "small" "source" "span" "strike" "strong" "sub" "summary"
+                 "sup" "table" "tbody" "td" "tfoot" "th" "thead" "tr" "tt"
+                 "ul" "var" "wbr"))
+              "\\(?:[ \t\n][^<>]*\\)?/?>")
+     . "")
+    ("&nbsp;" . " ")
+    ("&lt;" . "<")
+    ("&gt;" . ">")
+    ("&quot;" . "\"")
+    ("&#39;" . "'")
+    ("&amp;" . "&")
+    ("[ \t]+\n" . "\n")
+    ("\n\n\n+" . "\n\n"))
+  "What takes the HTML out of the text of a comment, as (REGEXP . REPLACEMENT).
+The rules are applied in this order.  What HTML has a mark for in
+Markdown becomes that mark, an image becomes its label, and the other
+tags go.")
+
+(defun syringe--strip-html (start end)
+  "Take the HTML out of the text between START and END, which has no code."
+  (save-restriction
+    (narrow-to-region start end)
+    (pcase-dolist (`(,regexp . ,replacement) syringe--html-rules)
+      (goto-char (point-min))
+      (while (re-search-forward regexp nil t)
+        (replace-match replacement t)))))
+
+(defun syringe--shown-text (text)
+  "Return TEXT, the text of a comment as it was written, as it is shown.
+A comment on GitHub is Markdown, which may have HTML in it, and the
+tools that write comments use a lot of it.  The HTML is taken out and
+the Markdown stays as it was written.  Code, which is between
+backquotes, is left alone."
+  (with-temp-buffer
+    (insert text)
+    (goto-char (point-min))
+    ;; Line ends as some tools write them, and the zero-width spaces
+    ;; that they put into the names of files.
+    (while (re-search-forward "[\r\u200b]" nil t)
+      (replace-match ""))
+    (goto-char (point-min))
+    (let ((case-fold-search nil)
+          (prose (point-min)))
+      (while (re-search-forward "<!--\\|`+" nil t)
+        (let ((start (match-beginning 0))
+              (mark (match-string 0)))
+          (cond ((equal mark "<!--")
+                 (delete-region start (if (search-forward "-->" nil t)
+                                          (point)
+                                        (point-max))))
+                ;; Backquotes that are not closed are not code.
+                ((search-forward mark nil t)
+                 (let ((end (point-marker)))
+                   (syringe--strip-html prose start)
+                   (setq prose (marker-position end))
+                   (set-marker end nil)
+                   (goto-char prose))))))
+      (syringe--strip-html prose (point-max)))
+    (string-trim (buffer-string))))
+
+(defun syringe--insert-comment (comment thread change)
+  "Insert COMMENT: a line with its author, age and state, then its text.
+THREAD is its thread, or nil.  CHANGE is what is news about it, or
+nil; the line then says so."
+  (let* ((face (and thread (syringe--thread-face thread)))
+         (state (syringe-comment-state comment))
+         (properties (list 'syringe-item (syringe-comment-id comment)
+                           'syringe-comment comment
+                           'syringe-thread thread
+                           'syringe-change change)))
+    (apply #'syringe--insert
+           (concat (propertize (syringe-comment-author comment)
+                               'face (list 'syringe-thread-author face))
+                   (propertize (format "  %s"
+                                       (syringe--age
+                                        (syringe-comment-time comment)))
+                               'face (or face 'shadow))
+                   (unless (memq state '(nil submitted))
+                     (propertize (format "  %s" state)
+                                 'face (if (eq state 'pending)
+                                           'syringe-thread-pending
+                                         face)))
+                   (when change
+                     (propertize (concat "  " (syringe--change-label change))
+                                 'face (syringe--news-face change)))
+                   "\n")
+           properties)
+    (dolist (line (split-string (syringe--shown-text
+                                 (syringe-comment-body comment))
+                                "\n"))
+      (apply #'syringe--insert
+             (propertize (concat "  " line "\n") 'face face)
+             properties))))
+
+(defun syringe--insert-thread (thread)
+  "Insert THREAD: its lines if several, its state and its comments."
+  (let* ((id (syringe-thread-id thread))
+         (face (syringe--thread-face thread))
+         (changes (syringe--thread-changes thread))
+         (of (lambda (&rest kinds)
+               (seq-find (lambda (change)
+                           (memq (plist-get change :kind) kinds))
+                         changes)))
+         (say (lambda (text change)
+                (syringe--insert
+                 (propertize (concat text "\n")
+                             'face (if change
+                                       (syringe--news-face change)
+                                     face))
+                 'syringe-item id
+                 'syringe-thread thread
+                 'syringe-change change))))
+    (when (syringe-thread-start thread)
+      (funcall say (format "about lines %d to %d"
+                           (syringe-thread-start thread)
+                           (syringe-thread-line thread))
+               nil))
+    (cond ((syringe-thread-resolved thread)
+           (funcall say (format "resolved by %s"
+                                (syringe-thread-resolved thread))
+                    (funcall of 'resolved)))
+          ((funcall of 'reopened)
+           (funcall say "reopened" (funcall of 'reopened))))
+    (when (syringe-thread-outdated thread)
+      (funcall say "outdated" (funcall of 'outdated)))
+    (dolist (change changes)
+      (when (eq (plist-get change :kind) 'deleted)
+        (funcall say (syringe--change-label change) change)))
+    (dolist (comment (syringe-thread-comments thread))
+      (syringe--insert-comment
+       comment thread
+       (seq-find (lambda (change)
+                   (equal (plist-get change :id) (syringe-comment-id comment)))
+                 changes)))))
+
+(defun syringe--thread-here ()
+  "Return the thread that point is in, or the first one under its line."
+  (if (derived-mode-p 'syringe-github-mode)
+      (get-text-property (pos-bol) 'syringe-thread)
+    (car (syringe--threads-at-line))))
+
+(defun syringe--place-at (position)
+  "Return what tells POSITION of this buffer apart when it is drawn again.
+That is (ITEM LINE . COLUMN): the comment or thread that the line
+belongs to, the number of the line among its lines, and the column."
+  (save-excursion
+    (goto-char position)
+    (let ((item (get-text-property (pos-bol) 'syringe-item))
+          (column (current-column))
+          (line 0))
+      (while (and (not (bobp))
+                  (equal item (get-text-property (pos-bol 0)
+                                                 'syringe-item)))
+        (forward-line -1)
+        (setq line (1+ line)))
+      (cons item (cons line column)))))
+
+(defun syringe--position-of (place)
+  "Return the position of this buffer that PLACE tells; see `syringe--place-at'.
+If what PLACE names is gone, return the start of the buffer."
+  (save-excursion
+    (goto-char (point-min))
+    (pcase-let ((`(,item ,line . ,column) place))
+      (when-let* ((match (text-property-search-forward 'syringe-item item t)))
+        (goto-char (prop-match-beginning match))
+        (forward-line line)
+        (move-to-column column)))
+    (point)))
+
+(defun syringe--redraw ()
+  "Draw this buffer, which shows a thread, afresh.
+The place of point stays, in the buffer and in every window that
+shows it."
+  (let ((place (syringe--place-at (point)))
+        (places (mapcar (lambda (window)
+                          (cons window
+                                (syringe--place-at (window-point window))))
+                        (get-buffer-window-list nil nil t)))
+        (inhibit-read-only t))
+    (erase-buffer)
+    (syringe--insert-thread syringe--thread)
+    (goto-char (syringe--position-of place))
+    (pcase-dolist (`(,window . ,place) places)
+      (set-window-point window (syringe--position-of place)))))
+
+(defun syringe--github-after-command ()
+  "Follow point in a thread or in the view; this runs after every command.
+The change that point has come to, if any, is noted as seen."
+  ;; An error here would make Emacs drop this function from the hook.
+  (with-demoted-errors "Syringe: %S"
+    (syringe--see-at-point)))
+
+(defun syringe--see-at-point ()
+  "Note that you have seen the change that point is on, if any.
+What tells of the change is dimmed, wherever it is drawn."
+  (when-let* ((change (get-text-property (point) 'syringe-change))
+              ((not (plist-get change :seen))))
+    (syringe--see change)
+    (dolist (buffer (syringe--github-buffers))
+      (with-current-buffer buffer
+        (save-excursion
+          (goto-char (point-min))
+          (let ((inhibit-read-only t)
+                (match nil))
+            (while (setq match (text-property-search-forward
+                                'syringe-change change #'eq))
+              (put-text-property (prop-match-beginning match)
+                                 (prop-match-end match)
+                                 'face 'shadow))))))
+    (syringe--show-status)
+    (syringe--save)))
+
+;;;; GitHub: threads under their lines
+
+;; In the diff and in the live code a thread sits under its line.  The
+;; text of a file cannot hold the thread, and text that is only drawn
+;; cannot take the cursor.  So blank lines are drawn under the line,
+;; and a small frame is kept exactly over them: a child of the main
+;; frame, as the popup is, that shows the buffer of the thread.  A
+;; folded thread needs no frame; its one line is drawn.
+
+(defvar syringe--thread-frames nil
+  "The frames that show threads.
+A frame that is in use names its thread and the window that the
+thread is under in its parameters `syringe-thread' and `syringe-window'.")
+
+(defun syringe--thread-overlays ()
+  "Return the overlays of the current buffer that hold threads, from the top.
+Each holds the threads under one line, in its property `syringe-threads'."
+  (sort (seq-filter (lambda (overlay) (overlay-get overlay 'syringe-threads))
+                    (overlays-in (point-min) (point-max)))
+        (lambda (a b) (< (overlay-start a) (overlay-start b)))))
+
+(defun syringe--threads-at-line ()
+  "Return the threads under the current line, the one started first first."
+  (seq-some (lambda (overlay) (overlay-get overlay 'syringe-threads))
+            (overlays-in (pos-bol) (pos-bol 2))))
+
+(defun syringe--thread-position (thread)
+  "Return where the line of THREAD starts in the current buffer, or nil.
+The current buffer is the diff or visits a file of the review.  The
+line is found by how it reads, as a dot finds its line: the thread
+may have been started on another commit than the one that is checked
+out.  A thread about a whole file sits under the first line of the
+file, and in the diff under the line that names the file."
+  (let ((path (syringe-thread-path thread))
+        (text (syringe-thread-text thread))
+        (left (eq (syringe-thread-side thread) 'left)))
+    (cond ((derived-mode-p 'syringe-diff-mode)
+           (if text
+               (syringe--diff-find path text left (syringe-thread-line thread))
+             (save-excursion
+               (goto-char (point-min))
+               (and (re-search-forward
+                     (format "^\\+\\+\\+ b/%s$" (regexp-quote path)) nil t)
+                    (pos-bol)))))
+          ((or left
+               (not (equal path (file-relative-name buffer-file-name
+                                                    syringe--root))))
+           nil)
+          ((null text) (point-min))
+          (t (when-let* ((index (syringe--find-code-line
+                                 (syringe--conversation-create
+                                  :code-text text
+                                  :code-line (syringe-thread-line thread)
+                                  :code-above (syringe-thread-above thread))
+                                 (syringe--lines))))
+               (syringe--line-start index))))))
+
+(defun syringe--put-threads ()
+  "Put the threads of the pull request under their lines in this buffer.
+The current buffer is the diff or visits a file of the review."
+  (mapc #'delete-overlay (syringe--thread-overlays))
+  (dolist (thread (syringe--threads))
+    (when-let* ((position (syringe--thread-position thread)))
+      (save-excursion
+        (goto-char position)
+        (let ((overlay (or (seq-find (lambda (overlay)
+                                       (overlay-get overlay 'syringe-threads))
+                                     (overlays-in (pos-bol) (pos-bol 2)))
+                           (make-overlay (pos-bol) (pos-bol 2) nil t nil))))
+          (overlay-put overlay 'evaporate t)
+          (overlay-put overlay 'syringe-threads
+                       (append (overlay-get overlay 'syringe-threads)
+                               (list thread))))))))
+
+(defun syringe--put-all-threads ()
+  "Put the threads under their lines in the diff and in every open file."
+  (dolist (buffer (buffer-list))
+    (with-current-buffer buffer
+      (when (or (equal (buffer-name) syringe--diff-buffer)
+                (syringe--in-review-p))
+        (syringe--put-threads)))))
+
+(defun syringe--thread-buffer (thread)
+  "Return the buffer that shows THREAD, creating it if needed."
+  (or (seq-find (lambda (buffer)
+                  (eq thread (buffer-local-value 'syringe--thread buffer)))
+                (syringe--github-buffers))
+      (with-current-buffer (generate-new-buffer
+                            (format " *syringe-thread %s*"
+                                    (syringe--thread-title thread)))
+        (syringe-github-mode)
+        (setq syringe--thread thread
+              mode-line-format nil)
+        (syringe--redraw)
+        (current-buffer))))
+
+(defun syringe--free-thread-frame (&optional taken)
+  "Return a frame for a thread that is not among the frames TAKEN.
+Prefer one that is not on the screen, and make one if there is none."
+  (let ((free (seq-remove (lambda (frame) (memq frame taken))
+                          syringe--thread-frames)))
+    (or (seq-find (lambda (frame) (not (frame-visible-p frame))) free)
+        (car free)
+        (let ((frame (syringe--make-child-frame (syringe--main-frame))))
+          (push frame syringe--thread-frames)
+          frame))))
+
+(defun syringe--thread-rows (thread width)
+  "Return how many lines THREAD takes in a frame that is WIDTH columns wide."
+  (with-current-buffer (syringe--thread-buffer thread)
+    (unless (eql width (car syringe--rows))
+      ;; Lines are counted as a window shows them, so in a frame that
+      ;; has the width.  It must not be one that is on the screen: the
+      ;; cursor may be in it.
+      (let ((frame (syringe--free-thread-frame
+                    (seq-filter #'frame-visible-p syringe--thread-frames))))
+        (set-frame-width frame width)
+        (syringe--frame-show frame (current-buffer))
+        (setq syringe--rows
+              (cons width (count-screen-lines nil nil nil
+                                              (frame-root-window frame))))))
+    (cdr syringe--rows)))
+
+(defun syringe--thread-height (thread window)
+  "Return how many lines the frame of THREAD is high under a line of WINDOW.
+That is as many as the thread takes, and at most what leaves WINDOW a
+line of code and the border of the frame."
+  (min (- (window-body-height window) 3)
+       (syringe--thread-rows thread (- (window-body-width window) 2))))
+
+(defun syringe--folded-line (thread)
+  "Return the line that shows THREAD while it is folded.
+It has who started the thread, its state, how many comments it has
+and how the first one begins."
+  (let ((comments (syringe-thread-comments thread)))
+    (concat
+     "  "
+     (propertize
+      (format "▸ %s  %s  %d comment%s  %s"
+              (syringe-comment-author (car comments))
+              (cond ((syringe-thread-resolved thread) "resolved")
+                    ((syringe-thread-outdated thread) "outdated")
+                    (t "open"))
+              (length comments)
+              (if (= (length comments) 1) "" "s")
+              (string-replace
+               "\n" " " (syringe--shown-text
+                         (syringe-comment-body (car comments)))))
+      'face (or (syringe--thread-face thread) 'shadow)))))
+
+(defun syringe--lay-out-threads (window)
+  "Draw the room for the threads under the lines of WINDOW's buffer.
+A folded thread gets one line, which shows it.  Any other thread gets
+blank lines: as many as its frame is high, and one above and one
+below for the border of the frame."
+  (with-current-buffer (window-buffer window)
+    (dolist (overlay (syringe--thread-overlays))
+      (let ((room (concat
+                   ;; The room starts on a line of its own, also under a
+                   ;; last line that has no line end.
+                   (and (= (overlay-end overlay) (point-max))
+                        (not (eq (char-before (point-max)) ?\n))
+                        "\n")
+                   (mapconcat
+                    (lambda (thread)
+                      (if (syringe--folded-p thread)
+                          (concat (truncate-string-to-width
+                                   (syringe--folded-line thread)
+                                   (window-body-width window) nil nil t)
+                                  "\n")
+                        (make-string (+ 2 (syringe--thread-height thread
+                                                                  window))
+                                     ?\n)))
+                    (overlay-get overlay 'syringe-threads)))))
+        (unless (equal-including-properties
+                 room (overlay-get overlay 'after-string))
+          (overlay-put overlay 'after-string room))))))
+
+(defun syringe--wanted-thread-frames (window)
+  "Return the frames that the threads under the lines of WINDOW need now.
+Each is (THREAD WINDOW LEFT TOP WIDTH HEIGHT WHOLE): where the frame
+goes, in columns and lines of the main frame, and how big it is.
+WHOLE is non-nil if the frame shows all of the thread: a thread near
+the bottom of WINDOW gets only the lines that are left there, and
+none if not even one is left."
+  (pcase-let ((`(,left ,top ,right ,bottom) (window-body-edges window))
+              (wanted nil))
+    (with-current-buffer (window-buffer window)
+      (dolist (overlay (syringe--thread-overlays))
+        (let* ((room (overlay-get overlay 'after-string))
+               (below (pos-visible-in-window-p (overlay-end overlay) window t))
+               (line (pos-visible-in-window-p (overlay-start overlay) window
+                                              t))
+               ;; The first line of the room, counted from the top of
+               ;; the window.  It is told by the line above the room.
+               ;; The line below tells it only if that line is out of
+               ;; sight: when the room runs out of the window, Emacs
+               ;; says that the line below is on the last line.
+               (row (cond (line (+ (nth 1 line)
+                                   (max 1 (count-screen-lines
+                                           (overlay-start overlay)
+                                           (save-excursion
+                                             (goto-char (overlay-start overlay))
+                                             (pos-eol))
+                                           nil window))))
+                          (below (- (nth 1 below)
+                                    (seq-count (lambda (char) (eq char ?\n))
+                                               room))))))
+          (when row
+            (dolist (thread (overlay-get overlay 'syringe-threads))
+              (if (syringe--folded-p thread)
+                  (setq row (1+ row))
+                (let* ((height (syringe--thread-height thread window))
+                       (shown (min height (- bottom top row 2))))
+                  (when (and (>= row 0) (> shown 0))
+                    (push (list thread window (1+ left) (+ top row 1)
+                                (- right left 2) shown (= shown height))
+                          wanted))
+                  (setq row (+ row height 2)))))))))
+    wanted))
+
+(defun syringe--place-thread-frames ()
+  "Put a frame over the room of every unfolded thread that is on the screen.
+A frame that shows a thread already stays with it.  The frames that
+are not needed are taken off the screen; if the cursor is in one, it
+goes back to the main frame."
+  (let* ((main (syringe--main-frame))
+         (wanted (mapcan #'syringe--wanted-thread-frames
+                         (window-list main 'no-minibuffer)))
+         (shows (lambda (frame want)
+                  (and (equal (frame-parameter frame 'syringe-thread)
+                              (syringe-thread-id (car want)))
+                       (eq (frame-parameter frame 'syringe-window)
+                           (nth 1 want)))))
+         (taken (seq-filter (lambda (frame)
+                              (seq-some (lambda (want)
+                                          (funcall shows frame want))
+                                        wanted))
+                            syringe--thread-frames)))
+    (pcase-dolist (`(,thread ,window ,left ,top ,width ,height ,whole) wanted)
+      (let* ((want (list thread window))
+             (frame (or (seq-find (lambda (frame) (funcall shows frame want))
+                                  taken)
+                        (car (push (syringe--free-thread-frame taken) taken))))
+             (geometry `((left . ,(* left (frame-char-width main)))
+                         (top . ,(* top (frame-char-height main)))
+                         (width . ,width)
+                         (height . ,height))))
+        (syringe--frame-show frame (syringe--thread-buffer thread))
+        (unless (seq-every-p (lambda (pair)
+                               (equal (cdr pair)
+                                      (frame-parameter frame (car pair))))
+                             geometry)
+          (modify-frame-parameters frame geometry))
+        (set-frame-parameter frame 'syringe-thread (syringe-thread-id thread))
+        (set-frame-parameter frame 'syringe-window window)
+        (when whole
+          (set-window-start (frame-root-window frame) 1))
+        (make-frame-visible frame)))
+    (dolist (frame syringe--thread-frames)
+      (unless (memq frame taken)
+        (when (eq frame (selected-frame))
+          (select-frame-set-input-focus main))
+        (set-frame-parameter frame 'syringe-thread nil)
+        (make-frame-invisible frame)))
+    ;; A frame that is put on the screen goes over the others.
+    (when (syringe--popup-open-p)
+      (raise-frame syringe--popup))))
+
+(defun syringe--arrange-threads ()
+  "Bring what shows the threads under their lines in line with the windows.
+This runs after every command.  The room is drawn first and the
+windows are shown, because only then is it known where the room is;
+then the frames are put over it.  While the minibuffer is in use no
+frame is on the screen: what the minibuffer shows may need the place."
+  ;; An error here would make Emacs drop this function from the hook.
+  (with-demoted-errors "Syringe: %S"
+    (let* ((main (syringe--main-frame))
+           (windows (seq-filter (lambda (window)
+                                  (with-current-buffer (window-buffer window)
+                                    (syringe--thread-overlays)))
+                                (window-list main 'no-minibuffer))))
+      (setq syringe--thread-frames
+            (seq-filter (lambda (frame)
+                          (and (frame-live-p frame)
+                               (or (eq (frame-parent frame) main)
+                                   (ignore (delete-frame frame)))))
+                        syringe--thread-frames))
+      (cond ((active-minibuffer-window)
+             (mapc #'make-frame-invisible syringe--thread-frames))
+            (windows
+             (mapc #'syringe--lay-out-threads windows)
+             (redisplay)
+             (syringe--place-thread-frames))
+            ;; No window shows a thread any more.
+            (syringe--thread-frames
+             (syringe--place-thread-frames))))))
+
+(add-hook 'post-command-hook #'syringe--arrange-threads)
+
+(add-hook 'minibuffer-setup-hook #'syringe--arrange-threads)
+
+(defun syringe--enter-thread (thread)
+  "Put the cursor into the frame of THREAD, which is under the current line.
+A folded thread is unfolded first.  The cursor goes to the first
+news of the thread that you have not seen, or else to its start."
+  (let ((id (syringe-thread-id thread))
+        (window (selected-window)))
+    (when (syringe--folded-p thread)
+      (setf (alist-get id syringe--folds nil nil #'equal) nil)
+      (syringe--save))
+    (let ((frame nil)
+          (shown (lambda ()
+                   (syringe--arrange-threads)
+                   (seq-find (lambda (frame)
+                               (and (frame-visible-p frame)
+                                    (equal id (frame-parameter
+                                               frame 'syringe-thread))
+                                    (eq window (frame-parameter
+                                                frame 'syringe-window))))
+                             syringe--thread-frames))))
+      (unless (setq frame (funcall shown))
+        ;; The thread is below the end of the window.
+        (recenter 0)
+        (setq frame (or (funcall shown)
+                        (user-error "This window has no room for the thread"))))
+      (select-frame-set-input-focus frame)
+      (select-window (frame-root-window frame))
+      (goto-char (point-min))
+      (when-let* ((news (text-property-search-forward
+                         'syringe-change nil
+                         (lambda (_ change)
+                           (and change (not (plist-get change :seen)))))))
+        (goto-char (prop-match-beginning news)))
+      (syringe--see-at-point))))
+
+(defun syringe--leave-thread ()
+  "Take the cursor out of the frame of a thread, back to the line above it."
+  (select-frame-set-input-focus (frame-parent)))
+
+(defun syringe-open-thread ()
+  "Go into the thread under the current line, or come back from a thread.
+In the diff or in a file, put the cursor into the small window that
+shows the thread under the line; there it moves as in any buffer.
+With several threads under the line, go into the first one;
+`syringe-next-thread' goes on to the others from there.  In a thread,
+go back to the line that it is under."
+  (interactive)
+  (cond (syringe--thread
+         (syringe--leave-thread))
+        (t
+         (syringe--enter-thread
+          (or (car (syringe--threads-at-line))
+              (user-error "There is no thread under this line"))))))
+
+(defun syringe--step-thread (forward)
+  "Go to the next thread that is not resolved.
+With FORWARD nil, go to the one before.
+In the diff or in a file, go to the line that the thread is under.
+In the frame of a thread, go into the next thread under the same
+line, and after the last one go on from the line that they are under."
+  (let ((open (lambda (thread) (not (syringe-thread-resolved thread)))))
+    (cond (syringe--thread
+           (let ((thread syringe--thread))
+             (syringe--leave-thread)
+             (let* ((beside (syringe--threads-at-line))
+                    (next (seq-find open
+                                    (cdr (memq thread (if forward
+                                                          beside
+                                                        (reverse beside)))))))
+               (if next
+                   (syringe--enter-thread next)
+                 (syringe--step-thread forward)))))
+          (t
+           (let ((overlay (seq-find
+                           (lambda (overlay)
+                             (and (if forward
+                                      (> (overlay-start overlay) (pos-eol))
+                                    (< (overlay-start overlay) (pos-bol)))
+                                  (seq-some open (overlay-get
+                                                  overlay 'syringe-threads))))
+                           (if forward
+                               (syringe--thread-overlays)
+                             (reverse (syringe--thread-overlays))))))
+             (goto-char (overlay-start
+                         (or overlay
+                             (user-error "No more threads that are not \
+resolved")))))))))
+
+(defun syringe-next-thread ()
+  "Go to the next thread of the pull request that is not resolved.
+See `syringe--step-thread' for where that is."
+  (interactive)
+  (syringe--step-thread t))
+
+(defun syringe-previous-thread ()
+  "Go to the previous thread of the pull request that is not resolved.
+See `syringe--step-thread' for where that is."
+  (interactive)
+  (syringe--step-thread nil))
+
+(defun syringe-fold-thread ()
+  "Fold the thread at point or under the current line, or unfold it.
+A folded thread takes one line.  What you fold or unfold by hand
+stays so until the thread has news."
+  (interactive)
+  (let ((thread (or (syringe--thread-here)
+                    (user-error "There is no thread here"))))
+    (setf (alist-get (syringe-thread-id thread) syringe--folds nil nil #'equal)
+          (not (syringe--folded-p thread)))
+    (when syringe--thread
+      (select-frame-set-input-focus (frame-parent)))
+    (syringe--save)
+    (syringe--arrange-threads)))
+
+(defun syringe--github-show ()
+  "Draw everything that shows the pull request afresh.
+That is the buffers of the threads, the threads under
+their lines, and the line above the diff.  The buffer of a thread
+that is gone is killed."
+  (dolist (buffer (syringe--github-buffers))
+    (let* ((old (buffer-local-value 'syringe--thread buffer))
+           (thread (and old
+                        (seq-find (lambda (thread)
+                                    (equal (syringe-thread-id thread)
+                                           (syringe-thread-id old)))
+                                  (syringe--threads)))))
+      (if (and old (not thread))
+          (progn
+            ;; Without this, the cursor could end up in the frame of
+            ;; another thread.
+            (when (eq buffer (window-buffer (selected-window)))
+              (select-frame-set-input-focus (syringe--main-frame)))
+            (kill-buffer buffer))
+        (with-current-buffer buffer
+          (setq syringe--thread thread)
+          (syringe--redraw)))))
+  (syringe--put-all-threads)
+  (syringe--show-status)
+  (syringe--arrange-threads))
+
+(defun syringe--forget-pull-request ()
+  "Take the pull request of the review off the screen and forget it."
+  (setq syringe--pull-number nil
+        syringe--pull-request nil
+        syringe--seen nil
+        syringe--changes nil
+        syringe--folds nil)
+  (mapc #'kill-buffer (syringe--github-buffers))
+  (mapc #'delete-frame (seq-filter #'frame-live-p syringe--thread-frames))
+  (setq syringe--thread-frames nil)
+  (dolist (buffer (buffer-list))
+    (with-current-buffer buffer
+      (mapc #'delete-overlay (syringe--thread-overlays))))
+  (syringe--show-status))
+
+(provide 'syringe-threads)
+;;; syringe-threads.el ends here

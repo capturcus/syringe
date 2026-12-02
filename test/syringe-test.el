@@ -303,6 +303,8 @@ question of `y-or-n-p' is answered with `syringe-test-yes'."
                   process-environment))
          ;; Should a test get past the fake robot, it must not find Copilot.
          (syringe-copilot-program "syringe-test-no-such-program")
+         ;; Nor does a test ask GitHub about its scratch repository.
+         (syringe-gh-program "syringe-test-no-such-program")
          (inhibit-message t))
     (cl-letf (((symbol-function 'syringe-engine-new-session)
                (lambda () (format "session-%d" (cl-incf sessions))))

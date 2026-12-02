@@ -14,6 +14,13 @@
 (require 'syringe-popup)
 (require 'syringe-dots)
 
+;; These are defined in parts that are loaded after this one.
+(declare-function syringe--arrange-threads "syringe-threads" ())
+(declare-function syringe--github-refresh "syringe-github" ())
+(declare-function syringe--put-threads "syringe-threads" ())
+(declare-function syringe--show-status "syringe-github" ())
+(declare-function syringe--shown-diff "syringe-github" ())
+
 (defcustom syringe-diff-visit-selects-code t
   "Non-nil means RET in the diff also moves the cursor to the code window.
 When nil, the code window shows the place but the cursor stays in the diff."
@@ -185,7 +192,9 @@ RET goes to the live code for the line at point."
               (lambda (&rest _) (syringe--refresh-by-hand))))
 
 (defun syringe--fill-diff-buffer (diff root)
-  "Make the diff buffer show DIFF, a diff of the repository at ROOT."
+  "Make the diff buffer show DIFF, a diff of the repository at ROOT.
+If the review has a pull request, the line about it and its threads
+are put into the diff too."
   (with-current-buffer (get-buffer-create syringe--diff-buffer)
     (let ((inhibit-read-only t))
       (erase-buffer)
@@ -193,6 +202,8 @@ RET goes to the live code for the line at point."
     ;; File names in the diff are relative to the root of the repository.
     (setq default-directory root)
     (syringe-diff-mode)
+    (syringe--show-status)
+    (syringe--put-threads)
     (goto-char (point-min))))
 
 (defun syringe--show-diff-buffer ()
@@ -284,10 +295,7 @@ Do nothing if the diff has not changed."
     (let ((diff (syringe--change-diff syringe--root
                                       (plist-get syringe--about :kind))))
       (with-current-buffer syringe--diff-buffer
-        (unless (equal diff (save-restriction
-                              (widen)
-                              (buffer-substring-no-properties
-                               (point-min) (point-max))))
+        (unless (equal diff (syringe--shown-diff))
           ;; Keep the buffer and every window that shows it on the line
           ;; they were on.
           (let ((line (line-number-at-pos nil t))
@@ -303,6 +311,7 @@ Do nothing if the diff has not changed."
               (set-window-point win (syringe--line-start (1- point)))
               (set-window-start win (syringe--line-start (1- start)))))
           (syringe--place-diff-dots)
+          (syringe--arrange-threads)
           ;; From now on a new conversation tells the robot that the
           ;; code is not what it read.
           (setq syringe--about (plist-put syringe--about :changed t))
@@ -329,7 +338,8 @@ Several files that change at once then cost one diff."
 (defun syringe--refresh-by-hand ()
   "Take the diff of the open review again, because you asked for it.
 If another commit is checked out than the one the review belongs to,
-offer to carry the review over to that commit."
+offer to carry the review over to that commit.  Load the pull request
+of the review again too."
   (unless syringe--file
     (user-error "No review is open"))
   (if (syringe--current-p)
@@ -349,6 +359,7 @@ the commit that is checked out? ")
           (syringe--refresh-diff)
         (error (setq syringe--about before)
                (signal (car err) (cdr err))))))
+  (syringe--github-refresh)
   (syringe--save))
 
 (provide 'syringe-diff)

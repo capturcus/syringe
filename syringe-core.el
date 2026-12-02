@@ -135,6 +135,28 @@ of a review."
   outdated         ; non-nil when GitHub calls it outdated
   comments)        ; its comments, the oldest first
 
+(defvar syringe--pull-number nil
+  "The number of the pull request of the open review, or nil without one.")
+
+(defvar syringe--pull-request nil
+  "The pull request of the open review as GitHub last described it, or nil.
+A property list; see `syringe-github--pull-request'.")
+
+(defvar syringe--seen nil
+  "What you have seen of the pull request, a property list.
+:head is its newest commit, :state its state and :text a digest of
+its title and description, each as you last saw it.  :comments has
+(ID AUTHOR DIGEST THREAD) for every comment that you have seen, and
+:threads has (ID RESOLVED OUTDATED) for every thread.")
+
+(defvar syringe--changes nil
+  "What the pull request has that you had not seen when it was last loaded.
+A list of changes; see `syringe--find-changes'.  A change that you
+have seen since stays in the list, marked, until the next load.")
+
+(defvar syringe--folds nil
+  "The threads that you folded or unfolded by hand, as (ID . FOLDED).")
+
 ;;;; Git and files
 
 (defun syringe--git (root &rest args)
@@ -166,6 +188,15 @@ Return its output without the final newline, or nil if git failed."
   "Return the file with the diff of the review saved in FILE."
   (concat (file-name-sans-extension file) ".diff"))
 
+(defun syringe--github-file (name)
+  "Return the file NAME among the files that are kept about GitHub."
+  (expand-file-name name (expand-file-name "github"
+                                           (syringe--directory syringe--root))))
+
+(defun syringe--pull-file ()
+  "Return the file with what is kept about the pull request of the review."
+  (syringe--github-file (format "pull-%d.eld" syringe--pull-number)))
+
 ;; `utf-8-emacs' writes any text that a buffer can hold, also the bytes
 ;; of a file in the diff that is not valid UTF-8, and reads it back the same.
 
@@ -181,6 +212,22 @@ Return its output without the final newline, or nil if git failed."
   (let ((coding-system-for-write 'utf-8-emacs))
     (with-temp-file file
       (insert text))))
+
+(defun syringe--read-data (file)
+  "Return the Lisp data that is saved in FILE, or nil if FILE does not exist."
+  (and (file-exists-p file)
+       (read (syringe--read-text file))))
+
+(defun syringe--write-data (file data)
+  "Save the Lisp DATA in FILE."
+  (let ((new (concat file ".new"))
+        (print-length nil)
+        (print-level nil)
+        (indent-tabs-mode nil))
+    ;; Write a new file and put it in place of the old one, so that a
+    ;; crash in the middle leaves the old one whole.
+    (syringe--write-text new (pp-to-string data))
+    (rename-file new file t)))
 
 ;;;; Saving
 
@@ -223,21 +270,21 @@ answered.  Send your message again.")))))
     conversation))
 
 (defun syringe--save ()
-  "Save the current review, if there is one, to its file."
+  "Save the current review, if there is one, to its file.
+What is kept about its pull request goes to a file of its own."
   (when syringe--file
-    (let ((data (list :about syringe--about
-                      :session syringe--session
-                      :session-ready (eq syringe--session-state 'ready)
-                      :conversations (mapcar #'syringe--conversation-data
-                                             syringe--conversations)))
-          (new (concat syringe--file ".new"))
-          (print-length nil)
-          (print-level nil)
-          (indent-tabs-mode nil))
-      ;; Write a new file and put it in place of the old one, so that a
-      ;; crash in the middle leaves the old one whole.
-      (syringe--write-text new (pp-to-string data))
-      (rename-file new syringe--file t))))
+    (syringe--write-data
+     syringe--file
+     (list :about syringe--about
+           :session syringe--session
+           :session-ready (eq syringe--session-state 'ready)
+           :conversations (mapcar #'syringe--conversation-data
+                                  syringe--conversations)))
+    (when syringe--pull-number
+      (syringe--write-data
+       (syringe--pull-file)
+       (list :seen syringe--seen
+             :folds syringe--folds)))))
 
 (add-hook 'kill-emacs-hook #'syringe--save)
 

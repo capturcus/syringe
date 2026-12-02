@@ -18,6 +18,7 @@
 (declare-function syringe--diff-position "syringe-diff" (conversation))
 (declare-function syringe--open-chat "syringe-chat" (conversation))
 (declare-function syringe--popup-show "syringe-chat" (conversation))
+(declare-function syringe--put-threads "syringe-threads" ())
 (declare-function syringe--refresh-soon "syringe-diff" ())
 (declare-function syringe--show-prompt "syringe-chat" ())
 
@@ -325,9 +326,11 @@ file.  Then no dot is where it belongs, and every line is looked for."
 
 (defun syringe--file-saved ()
   "Follow the saving of the current buffer, if its file is in the review.
-Its dots are settled and the diff is taken again."
+Its dots are settled, the threads of the pull request are put under
+their lines again, and the diff is taken again."
   (when (syringe--in-review-p)
     (syringe--settle-buffer)
+    (syringe--put-threads)
     (syringe--refresh-soon)))
 
 (defun syringe--file-reloaded ()
@@ -335,12 +338,14 @@ Its dots are settled and the diff is taken again."
 That happens when another program has changed the file."
   (when (syringe--in-review-p)
     (syringe--settle-buffer t)
+    (syringe--put-threads)
     (syringe--refresh-soon)))
 
 (defun syringe--file-visited ()
-  "Give the current buffer, whose file was just visited, its dots."
+  "Give the current buffer, whose file was just visited, its dots and threads."
   (when (syringe--in-review-p)
-    (syringe--settle-buffer t)))
+    (syringe--settle-buffer t)
+    (syringe--put-threads)))
 
 (add-hook 'after-save-hook #'syringe--file-saved)
 
