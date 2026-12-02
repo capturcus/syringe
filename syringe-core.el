@@ -157,6 +157,12 @@ have seen since stays in the list, marked, until the next load.")
 (defvar syringe--folds nil
   "The threads that you folded or unfolded by hand, as (ID . FOLDED).")
 
+(defvar syringe--drafts nil
+  "The threads that you started and that GitHub does not have yet.")
+
+(defvar syringe--draft-count 0
+  "How many drafts were started; it makes their names differ.")
+
 (defconst syringe--view-buffer "*syringe-pull-request*"
   "Name of the buffer that shows the view of the pull request.")
 

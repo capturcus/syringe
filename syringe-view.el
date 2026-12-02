@@ -20,16 +20,17 @@
   "Return the threads that the view shows, in the order of the code.
 That is by commit, as the pull request has its commits, then by file
 and then by line.  The view of the pending comments shows the threads
-with a comment of yours that is not submitted, and the view of the
-unseen changes the threads with news."
+with a comment of yours that is not submitted and the drafts, and
+the view of the unseen changes the threads with news."
   (let ((commits (mapcar #'car (plist-get syringe--pull-request :commits))))
     (sort (seq-filter
            (lambda (thread)
              (pcase syringe--filter
-               ('pending (seq-some (lambda (comment)
-                                     (eq (syringe-comment-state comment)
-                                         'pending))
-                                   (syringe-thread-comments thread)))
+               ('pending (or (syringe--draft-p thread)
+                             (seq-some (lambda (comment)
+                                         (eq (syringe-comment-state comment)
+                                             'pending))
+                                       (syringe-thread-comments thread))))
                ('unseen (syringe--thread-changes thread))
                (_ t)))
            (syringe--threads))
@@ -240,10 +241,12 @@ this thread; the thread was started on commit %s"
                   ((syringe--thread-changes thread) "news")
                   (t ""))
             (syringe--thread-title thread)
-            (syringe-comment-author first)
+            (if first (syringe-comment-author first) "you")
             (truncate-string-to-width
-             (string-replace "\n" " " (syringe--shown-text
-                                       (syringe-comment-body first)))
+             (string-replace "\n" " " (if first
+                                          (syringe--shown-text
+                                           (syringe-comment-body first))
+                                        ""))
              60 nil nil t))))
 
 (defun syringe-list-threads ()

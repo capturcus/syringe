@@ -10,6 +10,7 @@
 
 (require 'syringe-core)
 (require 'syringe-gh)
+(require 'syringe-diff)
 (require 'syringe-github)
 (require 'syringe-threads)
 
@@ -28,11 +29,178 @@
               (plist-put syringe--pull-request :review review))
         review)))
 
+(defun syringe--map-line (file line &rest revisions)
+  "Return where LINE of FILE is on the new side of a diff, as (LINE . CHANGED).
+The diff is the one that `git diff' prints for REVISIONS, and LINE is
+counted on its old side.  CHANGED is non-nil if the diff changes the
+line.  The line that is returned is then the one that came in its
+place, or the line before the place if nothing came."
+  (with-temp-buffer
+    (insert (syringe--git-diff syringe--root
+                               (append '("-U0") revisions (list "--" file))))
+    (goto-char (point-min))
+    (let ((shift 0)
+          (landed nil))
+      (while (re-search-forward
+              "^@@ -\\([0-9]+\\)\\(?:,\\([0-9]+\\)\\)? \
+\\+\\([0-9]+\\)\\(?:,\\([0-9]+\\)\\)? @@"
+              nil t)
+        (let* ((count (lambda (group)
+                        (if (match-string group)
+                            (string-to-number (match-string group))
+                          1)))
+               (start (string-to-number (match-string 1)))
+               (old (funcall count 2))
+               (new-start (string-to-number (match-string 3)))
+               (new (funcall count 4))
+               ;; A hunk without old lines adds its lines after START.
+               (last (if (zerop old) start (+ start old -1))))
+          (cond ((< last line)
+                 (setq shift (+ shift (- new old))))
+                ((and (> old 0) (<= start line))
+                 (setq landed
+                       (if (zerop new)
+                           ;; A hunk without new lines names the line
+                           ;; before the place.
+                           (max new-start 1)
+                         (+ new-start (min (- line start) (1- new)))))))))
+      (if landed
+          (cons landed t)
+        (cons (+ line shift) nil)))))
+
+(defun syringe--github-line (thread)
+  "Return where the comment of THREAD, a draft, goes on GitHub.
+The value is (LINE SIDE OUTDATED).  GitHub counts a line in the
+newest commit of the pull request, and a removed line in the code
+that the pull request started from; SIDE is `left' for such a line.
+OUTDATED is non-nil if the newest commit does not have the line as it
+is here, because a later commit changed it: the comment then goes
+where the line has gone, or next to where it was.  Signal an error
+that says why if the line cannot take a comment at all."
+  (let* ((pull syringe--pull-request)
+         (head (plist-get pull :head))
+         (path (syringe-thread-path thread))
+         (kind (plist-get syringe--about :kind))
+         (position (lambda ()
+                     (or (syringe--thread-position thread)
+                         (user-error "This line is not there any more")))))
+    (unless (syringe--git syringe--root "cat-file" "-e"
+                          (concat head "^{commit}"))
+      (user-error "The newest commit of the pull request is not in this \
+repository; fetch it first"))
+    (if (eq (syringe-thread-side thread) 'left)
+        (let* ((line (with-current-buffer syringe--diff-buffer
+                       (save-excursion
+                         (goto-char (funcall position))
+                         (nth 1 (syringe--diff-line-info)))))
+               (start (or (syringe--git syringe--root "merge-base"
+                                        (plist-get pull :base) head)
+                          (user-error "The branch that the pull request goes \
+into is not in this repository; fetch it first")))
+               (before (syringe--map-line path line kind start)))
+          (if (cdr before)
+              ;; The pull request did not start with this line: one of
+              ;; its commits added the line and a later one removed it.
+              (list (car (syringe--map-line path line kind head)) 'right t)
+            (list (car before) 'left nil)))
+      (let* ((line (with-current-buffer (find-file-noselect
+                                         (expand-file-name path syringe--root))
+                     (when (buffer-modified-p)
+                       (user-error "Save %s first: GitHub counts the lines \
+of the file as it is on disk"
+                                   path))
+                     (line-number-at-pos (funcall position) t)))
+             (committed (syringe--map-line path line "-R" "HEAD")))
+        (when (cdr committed)
+          (user-error "This line is not committed, so the pull request does \
+not have it"))
+        (let ((newest (syringe--map-line path (car committed) "HEAD" head)))
+          (list (car newest) 'right (cdr newest)))))))
+
+(defun syringe--save-draft (thread text)
+  "Save THREAD, a draft, on GitHub with TEXT as its first comment.
+A comment that goes where its line has gone since starts by saying
+so, with the line as it was.  If GitHub refuses the line, say why and
+offer to make it a comment on the whole file."
+  (pcase-let ((`(,line ,side ,outdated) (syringe--github-line thread))
+              (path (syringe-thread-path thread)))
+    (condition-case err
+        (syringe-github-add-thread
+         syringe--root (syringe--pending-review) path line side
+         (if outdated
+             (format "(Outdated: this is about a line %s: `%s`)\n\n%s"
+                     (format (if (eq (syringe-thread-side thread) 'left)
+                                 "that commit %s removed"
+                               "of commit %s")
+                             (substring (syringe-thread-commit thread) 0 7))
+                     (string-trim (syringe-thread-text thread))
+                     text)
+           text))
+      (error
+       (unless (y-or-n-p (format "%s  Comment on the whole file instead? "
+                                 (error-message-string err)))
+         (signal (car err) (cdr err)))
+       (syringe-github-add-thread syringe--root (syringe--pending-review)
+                                  path nil nil text)))))
+
+(defun syringe-add-comment ()
+  "Start a comment on the current line of the diff or of a file of the review.
+An empty thread appears under the line, with the cursor on its input
+line.  Type the comment and save it with \\[syringe-github-save]; it
+is then pending.  A thread that you leave without typing is given up.
+
+Whether the line can take a comment is found out before anything is
+typed.  A line that is not committed cannot: the pull request does
+not have it, and so a review of the changes that are not committed
+takes no comments at all.  If a later commit of the pull request
+changed the line, the comment goes where the line has gone in the
+newest code, and says that it is outdated."
+  (interactive)
+  (unless syringe--pull-request
+    (user-error "No pull request is loaded"))
+  (unless (stringp (plist-get syringe--about :kind))
+    (user-error "A comment goes on a commit of the pull request, and this \
+review is of changes that are not committed"))
+  (let ((thread
+         (cond ((derived-mode-p 'syringe-diff-mode)
+                (pcase (syringe--diff-line-info)
+                  (`(,file ,number ,kind)
+                   (syringe--thread-create
+                    :path file
+                    :line number
+                    :side (if (eq kind ?-) 'left 'right)
+                    :text (buffer-substring-no-properties (1+ (pos-bol))
+                                                          (pos-eol))))
+                  (_ (user-error "This line of the diff is not a line of \
+a file"))))
+               ((syringe--in-review-p)
+                (syringe--thread-create
+                 :path (file-relative-name buffer-file-name syringe--root)
+                 :line (line-number-at-pos nil t)
+                 :side 'right
+                 :text (buffer-substring-no-properties (pos-bol) (pos-eol))))
+               (t (user-error "A comment goes on a line of the diff or of \
+a file of the review")))))
+    (pcase-let ((`(,line ,_ ,outdated) (syringe--github-line thread)))
+      (setf (syringe-thread-id thread)
+            (format "draft %d" (cl-incf syringe--draft-count))
+            (syringe-thread-commit thread)
+            (plist-get syringe--about :commit)
+            (syringe-thread-outdated thread) outdated)
+      (when outdated
+        (message "A later commit changed this line.  The comment goes on \
+line %d of the newest code and says that it is outdated."
+                 line)))
+    (setq syringe--drafts (append syringe--drafts (list thread)))
+    (syringe--put-all-threads)
+    (syringe--enter-thread thread)))
+
 (defun syringe-github-save ()
   "Save the text that is typed after the prompt at point as a pending comment.
-It becomes a reply in its thread.  GitHub keeps it in your pending
-review, which only you see.  If GitHub refuses, the text stays where
-it is and the reason is shown."
+It becomes a reply in its thread, or the first comment of a thread
+that you started with `syringe-add-comment'.  GitHub keeps it in your
+pending review, which only you see.  If GitHub refuses, the text
+stays where it is and the reason is shown."
   (interactive)
   (pcase-let* ((`(,thread ,start ,end)
                 (or (syringe--input)
@@ -41,8 +209,13 @@ it is and the reason is shown."
                (id (syringe-thread-id thread)))
     (when (string-empty-p text)
       (user-error "Type a comment first"))
-    (syringe-github-reply syringe--root (syringe--pending-review) id text)
+    (cond ((syringe--draft-p thread)
+           (syringe--save-draft thread text))
+          (t
+           (syringe-github-reply syringe--root (syringe--pending-review)
+                                 id text)))
     (delete-region start end)
+    (setq syringe--drafts (delq thread syringe--drafts))
     (syringe--github-load)))
 
 (provide 'syringe-comments)

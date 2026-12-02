@@ -40,8 +40,12 @@
   (plist-get syringe--pull-request :viewer))
 
 (defun syringe--threads ()
-  "Return the threads of the pull request."
-  (plist-get syringe--pull-request :threads))
+  "Return the threads of the pull request, the drafts last."
+  (append (plist-get syringe--pull-request :threads) syringe--drafts))
+
+(defun syringe--draft-p (thread)
+  "Return non-nil if THREAD is a draft: GitHub does not have it yet."
+  (memq thread syringe--drafts))
 
 (defun syringe--all-comments ()
   "Return every comment of the pull request, each as (COMMENT . THREAD).

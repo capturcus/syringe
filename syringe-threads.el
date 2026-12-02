@@ -534,15 +534,17 @@ and how the first one begins."
      "  "
      (propertize
       (format "▸ %s  %s  %d comment%s  %s"
-              (syringe-comment-author (car comments))
+              (if comments (syringe-comment-author (car comments)) "you")
               (cond ((syringe-thread-resolved thread) "resolved")
                     ((syringe-thread-outdated thread) "outdated")
                     (t "open"))
               (length comments)
               (if (= (length comments) 1) "" "s")
               (string-replace
-               "\n" " " (syringe--shown-text
-                         (syringe-comment-body (car comments)))))
+               "\n" " " (if comments
+                            (syringe--shown-text
+                             (syringe-comment-body (car comments)))
+                          "")))
       'face (or (syringe--thread-face thread) 'shadow)))))
 
 (defun syringe--lay-out-threads (window)
@@ -738,8 +740,20 @@ news of the thread that you have not seen, or else to its input line."
       (syringe--see-at-point))))
 
 (defun syringe--leave-thread ()
-  "Take the cursor out of the frame of a thread, back to the line above it."
-  (select-frame-set-input-focus (frame-parent)))
+  "Take the cursor out of the frame of a thread, back to the line above it.
+A draft that nothing was typed for is given up."
+  (let ((thread syringe--thread))
+    (select-frame-set-input-focus (frame-parent))
+    (when (and (syringe--draft-p thread)
+               (not (syringe--typed-for thread)))
+      (setq syringe--drafts (delq thread syringe--drafts))
+      (syringe--github-show))))
+
+(defun syringe--typed-for (thread)
+  "Return what is typed for THREAD in the buffer of its frame, or nil."
+  (cdr (assoc (syringe-thread-id thread)
+              (with-current-buffer (syringe--thread-buffer thread)
+                (syringe--typed)))))
 
 (defun syringe-open-thread ()
   "Go into the thread under the current line, or come back from a thread.
@@ -874,7 +888,8 @@ that is gone is killed."
         syringe--pull-request nil
         syringe--seen nil
         syringe--changes nil
-        syringe--folds nil)
+        syringe--folds nil
+        syringe--drafts nil)
   (mapc #'kill-buffer (syringe--github-buffers))
   (mapc #'delete-frame (seq-filter #'frame-live-p syringe--thread-frames))
   (setq syringe--thread-frames nil)
