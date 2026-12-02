@@ -82,6 +82,9 @@ Nothing fancy is needed.
   pull request.
 - A folded thread is one line: author, state, number of comments, first
   words.  It shows a dot when a comment inside has a dot.
+- A folded thread has a grey background from one edge of the window to
+  the other, to tell it from the code.  The window of an open thread
+  has no background of its own.
 - In an unfolded thread each comment has a header line with the author,
   the age and the state, and its text below.
 - The text of a comment is shown as it was written, but without its
@@ -109,6 +112,7 @@ Nothing fancy is needed.
 - Above the diff, under the commit messages, there is one status line
   only: the title of the pull request and the counts of unseen changes
   and pending comments.  RET on it opens the whole pull request view.
+  The line is important, so it has a gold background.
   (At first this content itself was to stand above the diff.  That
   changed once the whole pull request view existed, because the block
   would have stood above the diff of every commit.)
@@ -144,6 +148,53 @@ Nothing fancy is needed.
 - I may also write pending comments on GitHub's page.  So syringe always
   loads the full state from GitHub, and never assumes that it knows the
   pending comments already.
+
+### Pinning a conversation
+
+Decided on 2026-12-02.  The problem: I talk to the robot on a dot on
+the author's reply, and then want to write my own reply with that
+conversation still on the screen.  The conversation closed as soon as
+the cursor left the line of the dot.
+
+- One command pins the conversation that is open, and unpins it.  A
+  pinned conversation stays on the screen wherever the cursor goes.
+- Only one conversation can be pinned at a time.
+- The key that goes into a conversation always goes to the pinned one.
+  Pressed inside a pinned conversation, it takes the cursor back to
+  where it was and does not close the conversation.  That is the point
+  of pinning.
+- While a conversation is pinned, the line of another dot does nothing:
+  the popup stays on the pinned conversation, and the other dots show
+  only their colour.  To read another conversation I unpin, or pin that
+  one instead.
+- While a conversation is pinned, a new dot is refused: syringe says
+  that a conversation is pinned and that I have to unpin it first.
+- The command pins the conversation that is on the screen, whether the
+  cursor is on the line of its dot or inside it.  If none is open and
+  none is pinned, syringe says so.
+- With one conversation pinned and the cursor on the line of another
+  dot, the command pins that one instead.  Anywhere else it unpins.
+- After unpinning, the usual rule holds again at once: the conversation
+  closes unless the cursor is in it or on the line of its dot.
+- A pinned conversation always sits beside the window that the cursor
+  is in.  When I go to the other window, it moves to the other side.
+- RET on a link in a pinned conversation goes to the code, and the
+  conversation stays open.
+- The pin ends by itself when its dot is removed, and when the review
+  is closed or another one is started.  It is not saved with the review.
+- The outline of a pinned conversation is gold; the colour is in
+  `syringe-colors.el`.  The title line does not say "pinned".
+- The command is `syringe-pin-conversation`.  Syringe binds no key; the
+  suggested one is `M-o`, next to `C-o` and `C-M-o`.
+- The outline of a pinned conversation looks different, so that I see
+  that it is pinned.
+- The pin is not only for replies: I can hold a conversation, go
+  somewhere else and check things.
+
+### Colours
+
+- Every colour is in one file, `syringe-colors.el`, and I change it
+  there myself.  Changing a colour must not need a prompt.
 
 ### Keys and lists
 
@@ -216,6 +267,11 @@ Nothing fancy is needed.
   Without it, it was not clear where one comment ends and the next one
   starts.  The filtered views have the same lines.  Decided on
   2026-12-02.
+- Such a line may end before the edge of the window, but it must never
+  go on in the next line, also when the window shows line numbers.
+- In the view the keys for the next and the previous thread go to every
+  comment and every thread, resolved or not: the view shows them all.
+  In the diff and the code they still skip resolved threads.
 - A view opens in the window that I am in, and `q` leaves it.
 - Its order: first what concerns the whole pull request (new commits, a
   merge, the description, general comments and reviews), then the
@@ -404,8 +460,10 @@ them if they are wrong.
   views, and submitting with a verdict and a summary.  Also the summary
   of a real review bot without its HTML, and following the links of a
   comment from a thread and from the view.
-- Never run against GitHub itself: every call that writes.  They are
-  built from GitHub's documentation.
+- Never run against GitHub itself by Claude: every call that writes.
+  They are built from GitHub's documentation.
+- I used the pull request part on a real pull request on 2026-12-02.
+  Which of the calls that write I ran there is not recorded here.
 - Reading was run against a public pull request, also with a page size
   of two, so that every list had to be loaded in several pages.
 - Not tried: many threads on screen at once, flicker while scrolling,
