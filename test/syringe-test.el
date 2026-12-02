@@ -781,6 +781,57 @@ diff --git a/two.txt b/two.txt
       (run-hooks 'post-command-hook)
       (should-not (syringe-test-popup)))))
 
+(ert-deftest syringe-test-pin ()
+  "A pinned conversation stays on the screen wherever the cursor goes."
+  (syringe-test-with-repository
+    (syringe-test-start)
+    (let ((first (syringe-test-dot 5))
+          (second (syringe-test-dot 50)))
+      ;; The cursor is in the conversation of the second dot.
+      (syringe-pin-conversation)
+      (should (eq syringe--pinned second))
+      (should (frame-parameter syringe--popup 'syringe-pinned))
+      ;; Leaving a pinned conversation does not close it.
+      (syringe-open-conversation)
+      (should-not (syringe--in-popup-p))
+      (should (eq (syringe-test-popup) second))
+      ;; It stays on a line without a dot and on the line of another dot.
+      (dolist (line '(20 5))
+        (syringe-test-in-code "src/main.rs" line)
+        (run-hooks 'post-command-hook)
+        (should (eq (syringe-test-popup) second)))
+      ;; The key for a conversation goes to the pinned one, not to the
+      ;; closest dot, and comes back to where the cursor was.
+      (syringe-open-conversation)
+      (should (syringe--in-popup-p))
+      (should (eq syringe--conversation second))
+      (syringe-open-conversation)
+      (should (equal (line-number-at-pos nil t) 5))
+      (should (eq (syringe-test-popup) second))
+      ;; A new dot is refused.
+      (syringe-test-in-code "src/main.rs" 20)
+      (should-error (syringe-toggle-dot) :type 'user-error)
+      (should (= (length syringe--conversations) 2))
+      ;; On the line of another dot, that conversation is pinned instead.
+      (syringe-test-in-code "src/main.rs" 5)
+      (syringe-pin-conversation)
+      (should (eq syringe--pinned first))
+      (should (eq (syringe-test-popup) first))
+      ;; Anywhere else the command unpins.  The conversation then
+      ;; closes, as it does on any line without a dot.
+      (syringe-test-in-code "src/main.rs" 20)
+      (syringe-pin-conversation)
+      (should-not syringe--pinned)
+      (should-not (syringe-test-popup))
+      (should-not (frame-parameter syringe--popup 'syringe-pinned))
+      (should-error (syringe-pin-conversation) :type 'user-error)
+      ;; The pin ends when the dot of its conversation is removed.
+      (syringe-test-in-code "src/main.rs" 5)
+      (syringe-pin-conversation)
+      (syringe-toggle-dot)
+      (should-not syringe--pinned)
+      (should (equal syringe--conversations (list second))))))
+
 (ert-deftest syringe-test-follow-selected-window ()
   "Going to a window whose point is on a dot opens that conversation."
   (syringe-test-with-repository

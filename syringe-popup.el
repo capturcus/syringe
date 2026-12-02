@@ -90,6 +90,10 @@ is part of the height."
 (defvar syringe--popup-from nil
   "The frame that the cursor was in before it last went into the popup.")
 
+(defvar syringe--pinned nil
+  "The conversation that is pinned, or nil.
+The popup shows it wherever the cursor goes, until it is unpinned.")
+
 (defvar syringe--followed nil
   "Where point was when `syringe--follow' last looked; see `syringe--place'.")
 
@@ -110,6 +114,36 @@ is part of the height."
        ;; split it.
        (window-live-p (frame-root-window syringe--popup))
        (window-buffer (frame-root-window syringe--popup))))
+
+(defun syringe--pinned-shown-p ()
+  "Return non-nil if the popup shows the conversation that is pinned."
+  (and syringe--pinned
+       (eq (syringe--popup-buffer)
+           (syringe-conversation-buffer syringe--pinned))))
+
+(defun syringe--popup-outline ()
+  "Give the border of the popup the look of what the popup shows.
+Around the pinned conversation it has the colors of the face
+`syringe-pinned', and around anything else those of every border."
+  (when (frame-live-p syringe--popup)
+    (let ((pinned (and (syringe--pinned-shown-p) t)))
+      (unless (eq pinned (frame-parameter syringe--popup 'syringe-pinned))
+        (set-frame-parameter syringe--popup 'syringe-pinned pinned)
+        (dolist (attribute '(:foreground :background))
+          (set-face-attribute 'border syringe--popup attribute
+                              (if pinned
+                                  (face-attribute 'syringe-pinned attribute
+                                                  nil t)
+                                'unspecified)))
+        ;; A terminal draws the border with a face that Emacs has
+        ;; worked out before.  Without this the border keeps the look
+        ;; that it was first drawn with.
+        (clear-face-cache)))))
+
+(defun syringe--unpin ()
+  "Forget which conversation is pinned; the popup gets its plain border."
+  (setq syringe--pinned nil)
+  (syringe--popup-outline))
 
 (defun syringe--popup-fit ()
   "Make the popup as high as its conversation and put it half way down.
@@ -171,7 +205,10 @@ part of the window.  For its height, see `syringe--popup-fit'."
     (modify-frame-parameters
      syringe--popup
      `((width . ,width)
-       (left . ,(* left (frame-char-width frame)))))
+       (left . ,(* left (frame-char-width frame)))
+       ;; A pinned conversation moves when the cursor goes to another
+       ;; window.
+       (syringe-beside . ,(frame-selected-window frame))))
     ;; The width comes first: it decides where the lines are wrapped.
     (syringe--popup-fit)))
 
@@ -212,6 +249,7 @@ The cursor stays where it is.  Return the popup."
     (when (syringe--frame-show syringe--popup buffer)
       (set-window-point (frame-root-window syringe--popup)
                         (with-current-buffer buffer (point-max))))
+    (syringe--popup-outline)
     (syringe--popup-place)
     (make-frame-visible syringe--popup)
     ;; Over the frames of the threads.
@@ -227,17 +265,22 @@ The cursor stays where it is.  Return the popup."
   ;; buffer that the popup shows the current one.
   (select-window (frame-root-window popup)))
 
+(defun syringe--popup-leave ()
+  "Take the cursor out of the popup, which stays on the screen.
+The cursor goes back to the frame that it came from: the main frame,
+or the frame of a thread."
+  (when (syringe--in-popup-p)
+    (select-frame-set-input-focus
+     (if (and (frame-live-p syringe--popup-from)
+              (frame-visible-p syringe--popup-from))
+         syringe--popup-from
+       (frame-parent syringe--popup)))))
+
 (defun syringe--popup-hide ()
   "Take the popup off the screen.
-If the cursor is in it, the cursor goes back to the frame that it
-came from: the main frame, or the frame of a thread."
+If the cursor is in it, it leaves first; see `syringe--popup-leave'."
   (when (frame-live-p syringe--popup)
-    (when (syringe--in-popup-p)
-      (select-frame-set-input-focus
-       (if (and (frame-live-p syringe--popup-from)
-                (frame-visible-p syringe--popup-from))
-           syringe--popup-from
-         (frame-parent syringe--popup))))
+    (syringe--popup-leave)
     (make-frame-invisible syringe--popup)))
 
 (defun syringe--popup-yield ()

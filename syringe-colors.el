@@ -79,6 +79,11 @@ A link also keeps the look of the text that it is in."
   "Face of a dot whose line is not found in the code any more."
   :foreground "gray50" :weight bold)
 
+(syringe--face syringe-pinned
+  "Face of the border around a conversation that is pinned.
+Only the color of its letters and its background are used."
+  :foreground "gold")
+
 ;;;; The code
 
 (syringe--face syringe-jump

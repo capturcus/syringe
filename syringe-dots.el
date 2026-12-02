@@ -394,7 +394,9 @@ line shows it."
 
 (defun syringe--drop (conversation)
   "Take CONVERSATION off the screen.
-That is its dots and its buffer."
+That is its dots and its buffer.  If it is pinned, the pin ends."
+  (when (eq conversation syringe--pinned)
+    (syringe--unpin))
   (dolist (dot (syringe--live-dots conversation))
     (with-current-buffer (overlay-buffer dot)
       (delete-overlay dot)
@@ -459,6 +461,17 @@ the selected window: a window gets a new one whenever it is selected,
 which tells a new visit to the window from the one before."
   (list (current-buffer) (pos-bol) (window-use-time)))
 
+(defun syringe--keep-pinned ()
+  "Keep the pinned conversation on the screen.
+It sits beside the window that the cursor is in, so it moves when
+the cursor goes to another window.  It also comes back after the
+popup was used for something else."
+  (unless (and (syringe--popup-open-p)
+               (syringe--pinned-shown-p)
+               (eq (frame-parameter syringe--popup 'syringe-beside)
+                   (frame-selected-window (syringe--main-frame))))
+    (syringe--popup-show syringe--pinned)))
+
 (defun syringe--follow ()
   "Open the popup with the conversation of point's line, or close it.
 This runs after every command.  It acts only when point has come to
@@ -466,18 +479,23 @@ a line: by moving there, or by its window being selected while it is
 on the line.  If the line has a dot, the popup opens beside the
 window and the cursor stays where it is; on any other line the popup
 closes.  Nothing happens while the cursor is in the popup or in the
-minibuffer."
+minibuffer.
+
+While a conversation is pinned, the popup shows that one whatever
+line point is on; see `syringe-pin-conversation'."
   (unless (or (syringe--in-popup-p) (minibufferp))
-    (let ((place (syringe--place)))
-      (unless (equal place syringe--followed)
-        (setq syringe--followed place)
-        ;; An error here would make Emacs drop this function from the hook.
-        (with-demoted-errors "Syringe: %S"
-          (let ((conversation (syringe--conversation-at-line)))
-            (if (not conversation)
-                (syringe--popup-hide)
-              (syringe--popup-show conversation)
-              (syringe--mark-read conversation))))))))
+    ;; An error here would make Emacs drop this function from the hook.
+    (with-demoted-errors "Syringe: %S"
+      (if syringe--pinned
+          (syringe--keep-pinned)
+        (let ((place (syringe--place)))
+          (unless (equal place syringe--followed)
+            (setq syringe--followed place)
+            (let ((conversation (syringe--conversation-at-line)))
+              (if (not conversation)
+                  (syringe--popup-hide)
+                (syringe--popup-show conversation)
+                (syringe--mark-read conversation)))))))))
 
 (add-hook 'post-command-hook #'syringe--follow)
 
@@ -563,7 +581,10 @@ is lost and has no dot."
                           (buffer-local-value 'syringe--conversation
                                               (current-buffer))
                         (syringe--conversation-at-line))))
-    (cond ((null conversation)
+    (cond ((and (null conversation) syringe--pinned)
+           (user-error "A conversation is pinned; unpin it first, with \
+`syringe-pin-conversation'"))
+          ((null conversation)
            (syringe--open-chat (syringe--add-dot)))
           ((or (null (syringe-conversation-messages conversation))
                (y-or-n-p "Delete this dot and its conversation? "))
@@ -587,17 +608,55 @@ is lost and has no dot."
   "Go to the conversation of the dot closest to the current line, or leave it.
 Jump to that dot and put the cursor in the popup that shows its
 conversation.  With the cursor in the popup, close the popup: the
-cursor goes back to where it came from."
+cursor goes back to where it came from.
+
+While a conversation is pinned, go to that one from wherever the
+cursor is, and leave it without closing it.  See
+`syringe-pin-conversation'."
   (interactive)
-  (if (syringe--in-popup-p)
-      (progn
-        (syringe--popup-hide)
-        ;; Coming back to a line with a dot must not open the popup again.
-        (setq syringe--followed (syringe--place)))
-    (let ((dot (or (syringe--closest-dot)
-                   (user-error "No dots in this buffer"))))
-      (goto-char (overlay-start dot))
-      (syringe--open-chat (overlay-get dot 'syringe-conversation)))))
+  (cond ((and (syringe--in-popup-p) (syringe--pinned-shown-p))
+         (syringe--popup-leave))
+        ((syringe--in-popup-p)
+         (syringe--popup-hide)
+         ;; Coming back to a line with a dot must not open the popup again.
+         (setq syringe--followed (syringe--place)))
+        (syringe--pinned
+         (syringe--open-chat syringe--pinned))
+        (t
+         (let ((dot (or (syringe--closest-dot)
+                        (user-error "No dots in this buffer"))))
+           (goto-char (overlay-start dot))
+           (syringe--open-chat (overlay-get dot 'syringe-conversation))))))
+
+(defun syringe-pin-conversation ()
+  "Pin the conversation that is open, or unpin the one that is pinned.
+A pinned conversation stays on the screen wherever the cursor goes,
+beside the window that the cursor is in, and its border has another
+color.  Only one conversation can be pinned.  While one is,
+`syringe-open-conversation' goes to it from anywhere and leaves it
+without closing it, the conversations of other dots do not open, and
+no new dot can be made.
+
+With the cursor on the line of a dot or in a conversation, pin that
+conversation; if another one was pinned, it is not any more.  On the
+pinned conversation itself and anywhere else, unpin.  After that the
+conversation closes, unless the cursor is in it or on the line of
+its dot."
+  (interactive)
+  (let ((here (if (derived-mode-p 'syringe-chat-mode)
+                  (buffer-local-value 'syringe--conversation (current-buffer))
+                (syringe--conversation-at-line))))
+    (cond ((and here (not (eq here syringe--pinned)))
+           (setq syringe--pinned here)
+           (syringe--popup-show here)
+           (message "Pinned: %s" (syringe-conversation-title here)))
+          (syringe--pinned
+           (syringe--unpin)
+           (setq syringe--followed nil)
+           (syringe--follow)
+           (message "Unpinned"))
+          (t
+           (user-error "No conversation is open here, and none is pinned")))))
 
 (defun syringe--dot-label (conversation)
   "Return the line that shows CONVERSATION in the list of dots.
