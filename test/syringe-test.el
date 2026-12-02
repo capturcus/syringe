@@ -2814,5 +2814,71 @@ src; e.g. <b>src/main.rs</b>.")
     (should (= (line-number-at-pos nil t) 2))
     (should (eq (syringe--window-role (selected-window)) 'code))))
 
+(ert-deftest syringe-test-dot-on-comment ()
+  "A dot on a comment of GitHub belongs to the pull request."
+  (syringe-test-with-pull-request
+    (syringe-test-start)
+    (syringe-test-in-code "src/main.rs" 10)
+    (syringe-open-thread)
+    (forward-line 1)
+    (should-error (progn (goto-char (point-max)) (syringe-toggle-dot))
+                  :type 'user-error)
+    (goto-char (point-min))
+    (forward-line 1)
+    (syringe-toggle-dot)
+    (let ((conversation (car syringe--conversations)))
+      (should (equal (syringe-conversation-title conversation)
+                     "piodul on src/main.rs:10"))
+      (should (equal (syringe-conversation-item conversation) "C1"))
+      (syringe-test-say "Is this right?")
+      ;; The robot hears whose comment it is, where it is and all of it.
+      (should (equal (syringe-test-prompt)
+                     "This is a new conversation, about piodul on \
+src/main.rs:10 on GitHub (https://example.com/C1).  The line is:
+Why ten?
+
+My message:
+Is this right?"))
+      (syringe-test-answer "Yes.")
+      (syringe-open-conversation)
+      ;; Back in the thread.
+      (should (equal (syringe-thread-id syringe--thread) "T1"))
+      (should (equal (syringe-test-dots (current-buffer)) '(2)))
+      (syringe-open-thread)
+      ;; The comment has its dot in the view too.
+      (syringe-pull-request)
+      (should (equal (mapcar (lambda (dot)
+                               (with-current-buffer (overlay-buffer dot)
+                                 (save-excursion
+                                   (goto-char (overlay-start dot))
+                                   (buffer-substring-no-properties
+                                    (pos-bol) (pos-eol)))))
+                             (syringe--live-dots conversation))
+                     '("  Why ten?" "  Why ten?")))
+      ;; It is saved with the pull request, not with the review.
+      (should-not (plist-get (syringe-test-saved) :conversations))
+      (should (equal (length (plist-get (syringe--read-data (syringe--pull-file))
+                                        :conversations))
+                     1)))
+    ;; Another review, with another robot, has the conversation too; its
+    ;; robot is told what was said.
+    (syringe-test-write "notes.txt" "more\n" t)
+    (syringe-start syringe-test-root)
+    (syringe-test-answer "ready")
+    (let ((conversation (car syringe--conversations)))
+      (should (equal (syringe-conversation-item conversation) "C1"))
+      (syringe-test-in-code "src/main.rs" 10)
+      (syringe-open-thread)
+      (should (equal (syringe-test-dots (current-buffer)) '(2)))
+      (goto-char (syringe--line-start 1))
+      (syringe-open-conversation)
+      (syringe-test-say "And now?")
+      (should (string-match-p
+               "\\`This is a new conversation, about piodul on \
+src/main.rs:10 on GitHub (.*)\\.  The line is:\nWhy ten\\?\n\
+We talked about it before, in another review\\.  This was said:\n\
+Me: Is this right\\?\nYou: Yes\\.\n\nMy message:\nAnd now\\?\\'"
+               (syringe-test-prompt))))))
+
 (provide 'syringe-test)
 ;;; syringe-test.el ends here
