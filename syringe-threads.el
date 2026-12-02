@@ -12,6 +12,7 @@
 (require 'syringe-core)
 (require 'syringe-popup)
 (require 'syringe-dots)
+(require 'syringe-chat)
 (require 'syringe-diff)
 (require 'syringe-github)
 
@@ -65,7 +66,8 @@ On the text that you type, these keys do what they do everywhere."
 It is the mode of the window of a thread and of the view of the pull
 request.  Type after a prompt and press \\[syringe-github-save] to
 save the text as a pending comment; RET starts a new line there.  On
-any other text, RET goes to the line of the thread in the code."
+any other text, RET goes to the line of the thread in the code, and
+on a link to what the link names."
   (setq-local truncate-lines nil)
   (buffer-enable-undo)
   (add-hook 'after-change-functions
@@ -206,12 +208,14 @@ without news."
                                  'face (syringe--news-face change)))
                    "\n")
            properties)
-    (dolist (line (split-string (syringe--shown-text
-                                 (syringe-comment-body comment))
-                                "\n"))
-      (apply #'syringe--insert
-             (propertize (concat "  " line "\n") 'face face)
-             properties))))
+    (let ((start (point)))
+      (dolist (line (split-string (syringe--shown-text
+                                   (syringe-comment-body comment))
+                                  "\n"))
+        (apply #'syringe--insert
+               (propertize (concat "  " line "\n") 'face face)
+               properties))
+      (syringe--add-links start (point) t))))
 
 (defun syringe--insert-thread (thread dim typed)
   "Insert THREAD: its lines if several, its state, its comments, an input line.
@@ -375,6 +379,15 @@ any, is noted as seen."
       (goto-char (next-single-property-change (point) 'syringe-input)))
     (syringe--see-at-point)))
 
+(defun syringe--dim (start end)
+  "Dim the text between START and END.  A link in it still looks like one."
+  (put-text-property start end 'face 'shadow)
+  (let ((button (next-button start t)))
+    (while (and button (< (button-start button) end))
+      (put-text-property (button-start button) (button-end button)
+                         'face '(button shadow))
+      (setq button (next-button (button-end button) t)))))
+
 (defun syringe--see-at-point ()
   "Note that you have seen the change that point is on, if any.
 What tells of the change is dimmed, wherever it is drawn."
@@ -389,9 +402,8 @@ What tells of the change is dimmed, wherever it is drawn."
                 (match nil))
             (while (setq match (text-property-search-forward
                                 'syringe-change change #'eq))
-              (put-text-property (prop-match-beginning match)
-                                 (prop-match-end match)
-                                 'face 'shadow))))))
+              (syringe--dim (prop-match-beginning match)
+                            (prop-match-end match)))))))
     (syringe--show-status)
     (syringe--save)))
 

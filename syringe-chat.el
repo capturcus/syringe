@@ -143,46 +143,58 @@ to lines of code become links."
           (syringe--add-links start (point)))))
     (syringe--chat-fit)))
 
-(defun syringe--add-links (start end)
+(defun syringe--add-links (start end &optional files)
   "Turn references such as src/main.c:42 between START and END into links.
-RET on a link goes to that line in the live code."
+RET on a link goes to that line in the live code.  With FILES non-nil,
+the name of a file without a line is a link too, to the file."
   (when syringe--root
     (save-excursion
       (goto-char start)
-      (while (re-search-forward "\\([[:alnum:]_./-]+\\):\\([0-9]+\\)" end t)
-        (let ((file (expand-file-name (match-string 1) syringe--root))
-              (line (string-to-number (match-string 2))))
-          ;; Only what names a real file is a reference.
-          (when (file-regular-p file)
+      ;; A name does not end in a dot: that dot ends a sentence.
+      (while (re-search-forward
+              "\\([[:alnum:]_./-]*[[:alnum:]_]\\)\\(?::\\([0-9]+\\)\\)?" end t)
+        (let* ((name (match-string 1))
+               (line (and (match-end 2) (string-to-number (match-string 2))))
+               (file (expand-file-name name syringe--root))
+               (face (get-text-property (match-beginning 0) 'face)))
+          ;; Only what names a real file is a reference.  A word
+          ;; without a dot or a slash is not looked up: that would be
+          ;; every word of the text.
+          (when (and (or line (and files (string-match-p "[./]" name)))
+                     (file-regular-p file))
             (make-text-button (match-beginning 0) (match-end 0)
-                              'face '(button syringe-robot)
-                              'help-echo "RET: go to this line"
+                              'face (if face (list 'button face) 'button)
+                              'help-echo (if line
+                                             "RET: go to this line"
+                                           "RET: go to this file")
                               'follow-link t
                               'action (lambda (_button)
                                         (syringe--visit file line)))))))))
 
 (defun syringe--visit (file line)
-  "Go to LINE of FILE in the code window."
+  "Go to LINE of FILE in the code window.
+With LINE nil, go to FILE, where the cursor last was in it."
   (let ((buffer (find-file-noselect file)))
     (syringe--show-code buffer
                         (with-current-buffer buffer
-                          (syringe--line-start (1- line)))
+                          (if line (syringe--line-start (1- line)) (point)))
                         t)))
 
 (defun syringe-next-link ()
-  "Move to the next link in the conversation.
-A link is a reference to a line of code in an answer of the robot;
-RET on it goes to that line.  After the last link comes the first."
+  "Move to the next link in the conversation, the thread or the view.
+A link is a reference to a line of code in an answer of the robot, or
+to a file or a line of code in a comment of the pull request.  RET on
+it goes there.  After the last link comes the first."
   (interactive)
   (or (forward-button 1 t nil t)
-      (user-error "This conversation has no links")))
+      (user-error "There are no links here")))
 
 (defun syringe-previous-link ()
-  "Move to the previous link in the conversation.
+  "Move to the previous link in the conversation, the thread or the view.
 Before the first link comes the last.  See `syringe-next-link'."
   (interactive)
   (or (forward-button -1 t nil t)
-      (user-error "This conversation has no links")))
+      (user-error "There are no links here")))
 
 (defun syringe--say (conversation role text)
   "Add the message TEXT, written by ROLE, to CONVERSATION.

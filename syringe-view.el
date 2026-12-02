@@ -10,6 +10,7 @@
 
 (require 'syringe-core)
 (require 'syringe-popup)
+(require 'syringe-chat)
 (require 'syringe-diff)
 (require 'syringe-github)
 (require 'syringe-threads)
@@ -94,10 +95,12 @@ thread.  TYPED is as for `syringe--insert-thread'."
                  (syringe--news-face change) change)))
     (unless syringe--filter
       (funcall whole "")
-      (dolist (line (split-string (syringe--shown-text
-                                   (or (plist-get pull :body) ""))
-                                  "\n"))
-        (funcall whole line)))
+      (let ((start (point)))
+        (dolist (line (split-string (syringe--shown-text
+                                     (or (plist-get pull :body) ""))
+                                    "\n"))
+          (funcall whole line))
+        (syringe--add-links start (point) t)))
     (dolist (comment (plist-get pull :comments))
       (let ((change (seq-find
                      (lambda (change)
@@ -222,16 +225,18 @@ not have the line."
 (defun syringe-github-visit ()
   "Go to the line in the code that the thread at point is about.
 If the code that is checked out does not have the line, say which
-commit the thread was started on."
+commit the thread was started on.  On a link, go where it leads."
   (interactive)
-  (let* ((thread (or (syringe--thread-here)
-                     (user-error "There is no thread here")))
-         (place (syringe--thread-in-code thread)))
-    (unless place
-      (user-error "The code that is checked out does not have the line of \
+  (if (button-at (point))
+      (push-button)
+    (let* ((thread (or (syringe--thread-here)
+                       (user-error "There is no thread here")))
+           (place (syringe--thread-in-code thread)))
+      (unless place
+        (user-error "The code that is checked out does not have the line of \
 this thread; the thread was started on commit %s"
-                  (syringe--commit-name (syringe-thread-commit thread))))
-    (syringe--go-to-code place)))
+                    (syringe--commit-name (syringe-thread-commit thread))))
+      (syringe--go-to-code place))))
 
 (defun syringe--thread-label (thread)
   "Return the line that shows THREAD in the list of threads."
