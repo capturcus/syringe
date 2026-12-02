@@ -22,6 +22,15 @@
 ;;       Load pull request NUMBER.  Return at once.  Call ON-DONE later
 ;;       with t and the pull request, or with nil and the reason for
 ;;       the failure.
+;;   (syringe-github-start-review DIRECTORY PULL)
+;;   (syringe-github-add-thread DIRECTORY REVIEW PATH LINE SIDE TEXT)
+;;   (syringe-github-reply DIRECTORY REVIEW THREAD TEXT)
+;;   (syringe-github-edit DIRECTORY COMMENT TEXT)
+;;   (syringe-github-delete DIRECTORY COMMENT)
+;;   (syringe-github-resolve DIRECTORY THREAD RESOLVE)
+;;   (syringe-github-submit DIRECTORY PULL REVIEW VERDICT SUMMARY)
+;;       Change something on GitHub.  Return when it is done, and
+;;       signal an error with what GitHub said if it refused.
 ;;
 ;; DIRECTORY is in the repository; gh works out from it which
 ;; repository on GitHub is meant.
@@ -149,6 +158,15 @@ soon as one of them cannot be loaded."
                    (match-string 1 output)
                  output)))
 
+(defun syringe-github--call (directory &rest args)
+  "Run gh with ARGS in DIRECTORY and return the JSON that it prints.
+Signal an error with the reason if gh fails."
+  (with-temp-buffer
+    (setq default-directory (file-name-as-directory directory))
+    (if (eq 0 (apply #'call-process syringe-gh-program nil t nil args))
+        (syringe-github--json (buffer-string))
+      (error "GitHub refused: %s" (syringe-github--why (buffer-string))))))
+
 (defun syringe-github--later (directory on-done &rest args)
   "Run gh with ARGS in DIRECTORY and return at once.
 When gh has ended, call ON-DONE with t and the JSON that it printed,
@@ -173,6 +191,33 @@ or with nil and the reason if it failed or is not installed."
              (if (eq (process-exit-status process) 0)
                  (funcall on-done t (syringe-github--json text))
                (funcall on-done nil (syringe-github--why text))))))))))
+
+(defun syringe-github--change (directory change &rest variables)
+  "Ask GitHub from DIRECTORY for CHANGE and return what it answers.
+CHANGE is the text of a GraphQL mutation without its variables, and
+the answer is the data of the mutation.  VARIABLES are its variables,
+a property list of names such as :path, with their GraphQL types, and
+values; a variable whose value is nil is left out."
+  (let ((used (cl-loop for (name type value) on variables by #'cdddr
+                       when value collect (list name type value))))
+    (cdar (alist-get
+           'data
+           (apply #'syringe-github--call directory "api" "graphql"
+                  "-f" (format "query=mutation(%s){%s}"
+                               (mapconcat (pcase-lambda (`(,name ,type ,_))
+                                            (format "$%s:%s"
+                                                    (substring (symbol-name name)
+                                                               1)
+                                                    type))
+                                          used ",")
+                               change)
+                  (cl-loop for (name _type value) in used
+                           ;; -F would read a text that starts with @
+                           ;; from a file.
+                           append (list (if (integerp value) "-F" "-f")
+                                        (format "%s=%s"
+                                                (substring (symbol-name name) 1)
+                                                value))))))))
 
 (defun syringe--hunk-lines (hunk side)
   "Return the lines that SIDE of the diff has in HUNK, the last one first.
@@ -308,6 +353,89 @@ failure."
    "api" "graphql" "--paginate" "--slurp"
    "-F" "owner={owner}" "-F" "name={repo}" "-F" (format "number=%d" number)
    "-f" (concat "query=" (syringe-github--query))))
+
+(defun syringe-github-start-review (directory pull)
+  "Start a pending review of the pull request PULL; return its name.
+PULL is GitHub's name for the pull request."
+  (let-alist (syringe-github--change
+              directory
+              "addPullRequestReview(input:{pullRequestId:$pull}){\
+pullRequestReview{id}}"
+              :pull "ID!" pull)
+    .pullRequestReview.id))
+
+(defun syringe-github-add-thread (directory review path line side text)
+  "Start a thread with the comment TEXT in the pending review REVIEW.
+The thread is about LINE of PATH on SIDE of the diff, `left' or
+`right', or about the whole file if LINE is nil."
+  (syringe-github--change
+   directory
+   "addPullRequestReviewThread(input:{pullRequestReviewId:$review,\
+path:$path,line:$line,side:$side,subjectType:$type,body:$text}){thread{id}}"
+   :review "ID!" review
+   :path "String!" path
+   :line "Int" line
+   :side "DiffSide" (and line (upcase (symbol-name side)))
+   :type "PullRequestReviewThreadSubjectType" (if line "LINE" "FILE")
+   :text "String!" text))
+
+(defun syringe-github-reply (directory review thread text)
+  "Add the comment TEXT to THREAD, as a part of the pending review REVIEW."
+  (syringe-github--change
+   directory
+   "addPullRequestReviewThreadReply(input:{pullRequestReviewId:$review,\
+pullRequestReviewThreadId:$thread,body:$text}){comment{id}}"
+   :review "ID!" review
+   :thread "ID!" thread
+   :text "String!" text))
+
+(defun syringe-github-edit (directory comment text)
+  "Give COMMENT, a comment of a review thread, the new text TEXT."
+  (syringe-github--change
+   directory
+   "updatePullRequestReviewComment(input:{pullRequestReviewCommentId:$comment,\
+body:$text}){pullRequestReviewComment{id}}"
+   :comment "ID!" comment
+   :text "String!" text))
+
+(defun syringe-github-delete (directory comment)
+  "Delete COMMENT, a comment of a review thread."
+  (syringe-github--change
+   directory
+   "deletePullRequestReviewComment(input:{id:$comment}){clientMutationId}"
+   :comment "ID!" comment))
+
+(defun syringe-github-resolve (directory thread resolve)
+  "Resolve THREAD, or reopen it if RESOLVE is nil."
+  (syringe-github--change
+   directory
+   (format "%s(input:{threadId:$thread}){thread{id}}"
+           (if resolve "resolveReviewThread" "unresolveReviewThread"))
+   :thread "ID!" thread))
+
+(defun syringe-github-submit (directory pull review verdict summary)
+  "Submit the pending review REVIEW of the pull request PULL.
+VERDICT is `comment', `approve' or `request-changes', and SUMMARY the
+text that goes with it, which may be empty.  With REVIEW nil there
+are no pending comments, and a review is made that has only the
+verdict and the summary."
+  (let ((event (upcase (string-replace "-" "_" (symbol-name verdict))))
+        (summary (and (not (string-empty-p summary)) summary)))
+    (if review
+        (syringe-github--change
+         directory
+         "submitPullRequestReview(input:{pullRequestReviewId:$review,\
+event:$event,body:$summary}){pullRequestReview{id}}"
+         :review "ID!" review
+         :event "PullRequestReviewEvent!" event
+         :summary "String" summary)
+      (syringe-github--change
+       directory
+       "addPullRequestReview(input:{pullRequestId:$pull,event:$event,\
+body:$summary}){pullRequestReview{id}}"
+       :pull "ID!" pull
+       :event "PullRequestReviewEvent!" event
+       :summary "String" summary))))
 
 (provide 'syringe-gh)
 ;;; syringe-gh.el ends here

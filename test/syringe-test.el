@@ -1865,5 +1865,35 @@ esac
 {... on PullRequest{reviews(first:100,after:$endCursor){pageInfo{hasNextPage \
 endCursor} nodes{id author{login} body state submittedAt url}}}}}"))))))
 
+(ert-deftest syringe-test-github-gh ()
+  "A change is sent to gh as a GraphQL mutation; a failure of gh is an error."
+  (ert-with-temp-directory directory
+    (let ((syringe-gh-program (expand-file-name "gh" directory))
+          (arguments (expand-file-name "arguments" directory)))
+      (write-region "#!/bin/sh
+printf '%s\\n' \"$@\" > arguments
+case \"$*\" in
+  *resolveReviewThread*) echo '{\"errors\":[]}'; echo 'gh: no such thread' >&2; exit 1;;
+  *) echo '{\"data\":{\"addPullRequestReviewThreadReply\":{\"comment\":{\"id\":\"C9\"}}}}';;
+esac
+"
+                    nil syringe-gh-program nil 'silent)
+      (set-file-modes syringe-gh-program #o700)
+      (should (equal (syringe-github-reply directory "R" "T" "@file is not read")
+                     '((comment (id . "C9")))))
+      (should (equal (split-string (with-temp-buffer
+                                     (insert-file-contents arguments)
+                                     (buffer-string))
+                                   "\n" t)
+                     '("api" "graphql" "-f"
+                       "query=mutation($review:ID!,$thread:ID!,$text:String!)\
+{addPullRequestReviewThreadReply(input:{pullRequestReviewId:$review,\
+pullRequestReviewThreadId:$thread,body:$text}){comment{id}}}"
+                       "-f" "review=R" "-f" "thread=T"
+                       "-f" "text=@file is not read")))
+      (should (equal (cadr (should-error
+                            (syringe-github-resolve directory "T" t)))
+                     "GitHub refused: no such thread")))))
+
 (provide 'syringe-test)
 ;;; syringe-test.el ends here
