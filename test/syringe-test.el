@@ -806,6 +806,24 @@ diff --git a/two.txt b/two.txt
       ;; again, so the cursor can still be sent there.
       (should (equal (reverse told) '(t raise nil))))))
 
+(ert-deftest syringe-test-popup-without-perspectives ()
+  "Perspective is not told of the popup, which is no frame to work in."
+  (syringe-test-with-repository
+    (let ((told nil))
+      ;; Perspective is not loaded here; this stands in for the function
+      ;; that it runs for every new frame.
+      (cl-letf (((symbol-function 'persp-init-frame)
+                 (lambda (frame) (push frame told))))
+        (let ((after-make-frame-functions
+               (cons 'persp-init-frame after-make-frame-functions)))
+          (syringe-test-start)
+          (syringe-test-dot 5)
+          (should (syringe--in-popup-p))
+          (should-not told)
+          ;; Any other frame is still its business.
+          (delete-frame (make-frame '((visibility . nil))))
+          (should (= (length told) 1)))))))
+
 (ert-deftest syringe-test-pin ()
   "A pinned conversation stays on the screen wherever the cursor goes."
   (syringe-test-with-repository
