@@ -220,6 +220,10 @@ part of the window.  For its height, see `syringe--popup-fit'."
      `((parent-frame . ,frame)
        (minibuffer . ,(minibuffer-window frame))
        (visibility . nil)
+       ;; The frame comes on the screen while the cursor is somewhere
+       ;; else.  A window system may give the keyboard to a frame that
+       ;; is shown, as macOS does, and the cursor goes after it.
+       (no-focus-on-map . t)
        (no-other-frame . t)
        (unsplittable . t)
        ;; A terminal draws a border around a child frame that is
@@ -237,6 +241,18 @@ Return non-nil if it showed another buffer before."
       ;; Whatever else is shown from the frame goes to another window.
       (set-window-dedicated-p window t))))
 
+(defun syringe--popup-raise ()
+  "Put the popup on the screen, over the frames of the threads.
+The cursor stays where it is."
+  ;; macOS gives the keyboard to a frame that is raised, and the cursor
+  ;; goes after it.  A frame that says it takes no keyboard is spared.
+  (let ((elsewhere (not (syringe--in-popup-p))))
+    (when elsewhere
+      (set-frame-parameter syringe--popup 'no-accept-focus t))
+    (raise-frame syringe--popup)
+    (when elsewhere
+      (set-frame-parameter syringe--popup 'no-accept-focus nil))))
+
 (defun syringe--popup-display (buffer)
   "Show BUFFER in the popup, beside the window the cursor is in.
 The cursor stays where it is.  Return the popup."
@@ -251,9 +267,7 @@ The cursor stays where it is.  Return the popup."
                         (with-current-buffer buffer (point-max))))
     (syringe--popup-outline)
     (syringe--popup-place)
-    (make-frame-visible syringe--popup)
-    ;; Over the frames of the threads.
-    (raise-frame syringe--popup)
+    (syringe--popup-raise)
     syringe--popup))
 
 (defun syringe--popup-enter (popup)

@@ -682,7 +682,7 @@ goes back to the main frame."
         (make-frame-invisible frame)))
     ;; A frame that is put on the screen goes over the others.
     (when (syringe--popup-open-p)
-      (raise-frame syringe--popup))))
+      (syringe--popup-raise))))
 
 (defun syringe--arrange-threads ()
   "Bring what shows the threads under their lines in line with the windows.

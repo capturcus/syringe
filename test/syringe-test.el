@@ -781,6 +781,36 @@ diff --git a/two.txt b/two.txt
       (run-hooks 'post-command-hook)
       (should-not (syringe-test-popup)))))
 
+(ert-deftest syringe-test-popup-leaves-keyboard ()
+  "The popup that opens by itself does not ask for the keyboard."
+  (syringe-test-with-repository
+    (syringe-test-start)
+    (syringe-test-dot 5)
+    (syringe-test-in-code "src/main.rs" 20)
+    (run-hooks 'post-command-hook)
+    ;; A terminal has one keyboard for all its frames.  A window system
+    ;; gives it to a frame, and may do so when the frame is shown or
+    ;; raised.  All that can be seen here is what the popup tells it.
+    (should (frame-parameter syringe--popup 'no-focus-on-map))
+    (let* ((told nil)
+           (raise (symbol-function 'raise-frame))
+           (set (symbol-function 'set-frame-parameter)))
+      (cl-letf (((symbol-function 'raise-frame)
+                 (lambda (frame)
+                   (push 'raise told)
+                   (funcall raise frame)))
+                ((symbol-function 'set-frame-parameter)
+                 (lambda (frame parameter value)
+                   (when (eq parameter 'no-accept-focus)
+                     (push value told))
+                   (funcall set frame parameter value))))
+        (syringe-test-in-code "src/main.rs" 5)
+        (run-hooks 'post-command-hook))
+      (should (syringe-test-popup))
+      ;; It takes no keyboard while it is raised.  After that it does
+      ;; again, so the cursor can still be sent there.
+      (should (equal (reverse told) '(t raise nil))))))
+
 (ert-deftest syringe-test-pin ()
   "A pinned conversation stays on the screen wherever the cursor goes."
   (syringe-test-with-repository
