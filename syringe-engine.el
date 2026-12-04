@@ -38,7 +38,7 @@
 
 (defcustom syringe-copilot-args
   '("--no-ask-user"
-    "--deny-tool=write"
+    "--allow-tool=write(syringe-notes.md)"
     "--allow-tool=shell(git diff)" "--allow-tool=shell(git log)"
     "--allow-tool=shell(git show)" "--allow-tool=shell(git blame)"
     "--allow-tool=shell(git status)" "--allow-tool=shell(git grep)"
@@ -49,8 +49,9 @@
     "--allow-tool=shell(gh:*)"
     "--model" "gpt-6.2-astra")
   "Arguments for every run of Copilot.
-The default keeps the robot read-only: it may not write files, and
-the only commands it may run without asking are the ones listed.
+The default lets the robot write one file and no other: its notes,
+syringe-notes.md, which `syringe-brief' tells it of.  The only
+commands it may run without asking are the ones listed.
 Copilot cannot ask for permission here, so it refuses the rest.
 To choose the model, add \"--model\" and its name."
   :type '(repeat string)

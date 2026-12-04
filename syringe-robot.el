@@ -33,8 +33,11 @@ myself, so:
 - When you are not sure, say so, and say what you would check.
 
 Rules:
-- Never modify a file.  You may read any file and run read-only
-  commands to find things out.
+- Never modify a file, with one exception: syringe-notes.md in the
+  root of the repository holds my notes.  When I ask you to note
+  something or to write it down, add it to the end of that file, and
+  create the file if it is not there.  You may read any file and run
+  read-only commands to find things out.
 - Never change anything on GitHub.  You may read the pull request and
   its comments with the gh program.  Do not post, edit, resolve or
   delete a comment, and do not approve or merge.

@@ -3,8 +3,9 @@
 Syringe is an Emacs tool for reading a code change yourself.  It shows
 the diff next to the live code, lets you ask a robot about any line,
 and shows the pull request on GitHub under the lines that it is about.
-The robot answers questions.  It does not judge the change, and it
-never edits a file.
+The robot answers questions.  It does not judge the change, and the
+only file it may write is `syringe-notes.md` in the root of the
+repository, where it notes what you ask it to write down.
 
 ## What you need
 

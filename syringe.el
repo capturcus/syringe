@@ -36,7 +36,9 @@
 ;; lines around it, and looks for the line again when the code changes.
 ;;
 ;; The robot is a coding agent that can read the repository but not
-;; change it.  When a review starts, one robot session reads the diff.
+;; change it, except for syringe-notes.md in its root: there it notes
+;; what you ask it to write down.  When a review starts, one robot
+;; session reads the diff.
 ;; All the conversations are held in that session, so in each of them
 ;; the robot knows what was said in the others.  It answers one message
 ;; at a time; a message that is sent meanwhile waits for its turn.
