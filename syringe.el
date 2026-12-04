@@ -66,8 +66,8 @@
 ;;                              or with no revision of what is not staged
 ;;   syringe-toggle-dot         put a dot on this line and open its
 ;;                              conversation, or remove the dot that is there
-;;   syringe-open-conversation  jump to the closest dot and go into its
-;;                              conversation, or leave the conversation
+;;   syringe-open-conversation  take the cursor into the conversation that
+;;                              is open, or back out of it
 ;;   syringe-pin-conversation   keep the conversation that is open on the
 ;;                              screen wherever the cursor goes, or let go
 ;;   syringe-next-dot           jump to the next dot

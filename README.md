@@ -43,12 +43,14 @@ since it.
 
 A dot in the left margin marks a line that has a conversation with the
 robot.  When the cursor comes to such a line, the conversation opens in
-a popup beside the window.
+a popup beside the window, and when the cursor leaves the line it
+closes.  The cursor stays in the code: it goes into the popup only when
+you send it there, and after you have made a new dot.
 
 | Command                     | What it does                                        |
 |-----------------------------|-----------------------------------------------------|
 | `syringe-toggle-dot`        | put a dot on the line and open its conversation, or remove the dot |
-| `syringe-open-conversation` | go into the conversation of the closest dot, or leave it |
+| `syringe-open-conversation` | take the cursor into the open conversation, or back out |
 | `syringe-pin-conversation`  | keep the open conversation on the screen wherever the cursor goes, or let it go |
 | `syringe-next-dot`, `syringe-previous-dot` | go to the next or previous dot      |
 | `syringe-list-dots`         | choose a dot from a list                            |
@@ -56,9 +58,8 @@ a popup beside the window.
 
 A pinned conversation stays open while you go elsewhere, for example
 to write a reply with it beside you.  Its border is gold.  While one is
-pinned, `syringe-open-conversation` goes to it from anywhere and comes
-back without closing it, other dots do not open, and no new dot can be
-made.
+pinned, `syringe-open-conversation` goes to it from anywhere, other
+dots do not open, and no new dot can be made.
 
 In a conversation, RET sends what you typed.  A reference such as
 `src/main.c:42` in an answer is a link: RET on it goes to that line.
