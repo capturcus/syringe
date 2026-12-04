@@ -1667,11 +1667,14 @@ END
     (should ok)
     (should (equal text "The answer."))
     (should (equal activities '("view src/main.rs" "shell git log -1")))
-    ;; The session and the prompt are passed on, and the robot may not
-    ;; write.
+    ;; The session and the prompt are passed on.
     (should (equal (cadr (member "--session-id" arguments)) "the-session"))
     (should (equal (cadr (member "-p" arguments)) "the prompt"))
-    (should (member "--deny-tool=write" arguments))))
+    ;; The robot may write its notes and no other file.
+    (should (equal (seq-filter (lambda (argument)
+                                 (string-match-p "write" argument))
+                               arguments)
+                   '("--allow-tool=write(syringe-notes.md)")))))
 
 (ert-deftest syringe-test-engine-fails ()
   "The engine reports why Copilot failed, or that it gave no answer."
