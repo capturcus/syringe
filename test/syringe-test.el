@@ -816,6 +816,13 @@ diff --git a/two.txt b/two.txt
       (syringe-pin-conversation)
       (should (eq syringe--pinned second))
       (should (frame-parameter syringe--popup 'syringe-pinned))
+      ;; A terminal draws the border in one face, a window system in
+      ;; another.
+      (dolist (colored '((border . :foreground)
+                         (child-frame-border . :background)))
+        (should (equal (face-attribute (car colored) (cdr colored)
+                                       syringe--popup)
+                       (face-attribute 'syringe-pinned :foreground))))
       ;; Leaving a pinned conversation does not close it.
       (syringe-open-conversation)
       (should-not (syringe--in-popup-p))
@@ -849,6 +856,11 @@ diff --git a/two.txt b/two.txt
       (should-not syringe--pinned)
       (should-not (syringe-test-popup))
       (should-not (frame-parameter syringe--popup 'syringe-pinned))
+      (dolist (colored '((border . :foreground)
+                         (child-frame-border . :background)))
+        (should (eq (face-attribute (car colored) (cdr colored)
+                                    syringe--popup)
+                    'unspecified)))
       (should-error (syringe-pin-conversation) :type 'user-error)
       ;; The pin ends when the dot of its conversation is removed.
       (syringe-test-in-code "src/main.rs" 5)
