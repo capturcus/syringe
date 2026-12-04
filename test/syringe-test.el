@@ -729,38 +729,33 @@ diff --git a/two.txt b/two.txt
       (should (= (line-number-at-pos) line)))
     (should-error (syringe-previous-dot) :type 'user-error)))
 
-(ert-deftest syringe-test-open-closest ()
-  "The command that opens a conversation takes the dot closest to point."
-  (syringe-test-with-repository
-    (syringe-test-start)
-    (let ((first (syringe-test-dot 5))
-          (second (syringe-test-dot 50)))
-      (pcase-dolist (`(,from ,to ,conversation)
-                     `((12 5 ,first) (40 50 ,second) (50 50 ,second)))
-        (syringe-test-in-code "src/main.rs" from)
-        (syringe-open-conversation)
-        (should (eq syringe--conversation conversation))
-        (with-selected-window (syringe--window 'code)
-          (should (= (line-number-at-pos) to)))))
-    (syringe-test-in-code "notes.txt" 1)
-    (should-error (syringe-open-conversation) :type 'user-error)))
-
-(ert-deftest syringe-test-open-and-close ()
-  "The command that goes to a conversation also leaves it."
+(ert-deftest syringe-test-in-and-out ()
+  "The command for a conversation moves the cursor, and nothing else."
   (syringe-test-with-repository
     (syringe-test-start)
     (let ((conversation (syringe-test-dot 30)))
       (dotimes (_ 2)
         (should (syringe--in-popup-p))
         (should (eq syringe--conversation conversation))
+        ;; Out: the cursor is back on the line of the dot, and the
+        ;; popup stays.
         (syringe-open-conversation)
-        (should-not (syringe--popup-open-p))
+        (run-hooks 'post-command-hook)
+        (should-not (syringe--in-popup-p))
         (should (eq (current-buffer) (syringe-test-main)))
         (should (= (line-number-at-pos) 30))
-        ;; Being back on the line of the dot does not open the popup.
-        (run-hooks 'post-command-hook)
-        (should-not (syringe--popup-open-p))
-        (syringe-open-conversation)))))
+        (should (eq (syringe-test-popup) conversation))
+        ;; In again.
+        (syringe-open-conversation))
+      ;; Where no conversation is open there is nothing to go into: the
+      ;; command does not look for a dot.
+      (syringe-open-conversation)
+      (syringe-test-in-code "src/main.rs" 31)
+      (run-hooks 'post-command-hook)
+      (should-not (syringe-test-popup))
+      (should-error (syringe-open-conversation) :type 'user-error)
+      (should (= (line-number-at-pos) 31))
+      (should-not (syringe-test-popup)))))
 
 (ert-deftest syringe-test-follow ()
   "The popup shows the conversation of the line point is on."
@@ -831,7 +826,7 @@ diff --git a/two.txt b/two.txt
         (run-hooks 'post-command-hook)
         (should (eq (syringe-test-popup) second)))
       ;; The key for a conversation goes to the pinned one, not to the
-      ;; closest dot, and comes back to where the cursor was.
+      ;; one of the line, and comes back to where the cursor was.
       (syringe-open-conversation)
       (should (syringe--in-popup-p))
       (should (eq syringe--conversation second))
@@ -1292,6 +1287,7 @@ the choice has.  Return the choices that were offered, in order."
       (syringe-test-answer "nothing")
       (should (eq (funcall state) 'unread))
       (should (eq (funcall color) 'syringe-dot-unread))
+      (syringe-test-in-code "src/main.rs" 30)
       (syringe-open-conversation)
       (should (eq (funcall state) 'read))
       ;; A failure is shown in the conversation.

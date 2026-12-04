@@ -443,17 +443,6 @@ conversation, it still knows."
            "the commit message"))))
    (t (format "%s:%d" (syringe--file-title) (line-number-at-pos nil t)))))
 
-(defun syringe--closest-dot ()
-  "Return the dot the fewest lines away from the current line, or nil."
-  (let ((here (pos-bol))
-        closest distance)
-    (dolist (dot (syringe--dots) closest)
-      (let* ((there (overlay-start dot))
-             (lines (count-lines (min here there) (max here there))))
-        (when (or (null distance) (< lines distance))
-          (setq closest dot
-                distance lines))))))
-
 (defun syringe--place ()
   "Return where point is: its buffer, its line and the visit to its window.
 The line is told by where it starts.  The visit is the use time of
@@ -568,9 +557,10 @@ a dot wherever the comment is drawn."
 
 (defun syringe-toggle-dot ()
   "Put a dot on the current line, or remove the dot that is on it.
-A new dot starts a conversation and opens it.  If the line is both
-in the diff and in the live code, it gets a dot in both places, with
-the same conversation.
+A new dot starts a conversation, and the cursor goes into it: that
+is the only time it goes there by itself.  If the line is both in
+the diff and in the live code, it gets a dot in both places, with the
+same conversation.
 
 Removing a dot removes its twin and their conversation; this asks
 first when the conversation has messages.  In the popup, remove the
@@ -605,37 +595,28 @@ is lost and has no dot."
     (goto-char (overlay-start (or dot (user-error "No dot above this line"))))))
 
 (defun syringe-open-conversation ()
-  "Go to the conversation of the dot closest to the current line, or leave it.
-Jump to that dot and put the cursor in the popup that shows its
-conversation.  With the cursor in the popup, close the popup: the
-cursor goes back to where it came from.
+  "Take the cursor into the conversation that is open, or out of it.
+The popup opens and closes by itself, as point comes to the line of a
+dot and leaves it.  This command only moves the cursor: into the
+popup, to the end of the conversation, and from there back to where
+it came from.  The popup stays on the screen.
 
 While a conversation is pinned, go to that one from wherever the
-cursor is, and leave it without closing it.  See
-`syringe-pin-conversation'."
+cursor is.  See `syringe-pin-conversation'."
   (interactive)
-  (cond ((and (syringe--in-popup-p) (syringe--pinned-shown-p))
-         (syringe--popup-leave))
-        ((syringe--in-popup-p)
-         (syringe--popup-hide)
-         ;; Coming back to a line with a dot must not open the popup again.
-         (setq syringe--followed (syringe--place)))
-        (syringe--pinned
-         (syringe--open-chat syringe--pinned))
-        (t
-         (let ((dot (or (syringe--closest-dot)
-                        (user-error "No dots in this buffer"))))
-           (goto-char (overlay-start dot))
-           (syringe--open-chat (overlay-get dot 'syringe-conversation))))))
+  (if (syringe--in-popup-p)
+      (syringe--popup-leave)
+    (syringe--open-chat (or syringe--pinned
+                            (syringe--conversation-at-line)
+                            (user-error "No conversation is open here")))))
 
 (defun syringe-pin-conversation ()
   "Pin the conversation that is open, or unpin the one that is pinned.
 A pinned conversation stays on the screen wherever the cursor goes,
 beside the window that the cursor is in, and its border has another
 color.  Only one conversation can be pinned.  While one is,
-`syringe-open-conversation' goes to it from anywhere and leaves it
-without closing it, the conversations of other dots do not open, and
-no new dot can be made.
+`syringe-open-conversation' goes to it from anywhere, the
+conversations of other dots do not open, and no new dot can be made.
 
 With the cursor on the line of a dot or in a conversation, pin that
 conversation; if another one was pinned, it is not any more.  On the
