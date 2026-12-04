@@ -81,7 +81,9 @@ A link also keeps the look of the text that it is in."
 
 (syringe--face syringe-pinned
   "Face of the border around a conversation that is pinned.
-Only the color of its letters and its background are used."
+Only the color of its letters and its background are used.  A
+window system, which draws the border as a line, gives the line the
+color of the letters."
   :foreground "gold")
 
 ;;;; The code

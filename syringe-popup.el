@@ -135,6 +135,13 @@ Around the pinned conversation it has the colors of the face
                                   (face-attribute 'syringe-pinned attribute
                                                   nil t)
                                 'unspecified)))
+        ;; A window system does not draw the border with characters in
+        ;; that face.  It fills it with the background of this one.
+        (set-face-attribute 'child-frame-border syringe--popup :background
+                            (if pinned
+                                (face-attribute 'syringe-pinned :foreground
+                                                nil t)
+                              'unspecified))
         ;; A terminal draws the border with a face that Emacs has
         ;; worked out before.  Without this the border keeps the look
         ;; that it was first drawn with.
