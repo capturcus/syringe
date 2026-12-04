@@ -221,22 +221,27 @@ part of the window.  For its height, see `syringe--popup-fit'."
 
 (defun syringe--make-child-frame (frame)
   "Return a new frame that floats over FRAME and is not on the screen yet."
-  ;; Making a frame may select it.
-  (with-selected-frame frame
-    (make-frame
-     `((parent-frame . ,frame)
-       (minibuffer . ,(minibuffer-window frame))
-       (visibility . nil)
-       ;; The frame comes on the screen while the cursor is somewhere
-       ;; else.  A window system may give the keyboard to a frame that
-       ;; is shown, as macOS does, and the cursor goes after it.
-       (no-focus-on-map . t)
-       (no-other-frame . t)
-       (unsplittable . t)
-       ;; A terminal draws a border around a child frame that is
-       ;; decorated.  A window system would give it a title.
-       (undecorated . ,(display-graphic-p frame))
-       (child-frame-border-width . 1)))))
+  ;; Perspective gives every new frame perspectives of its own.  When
+  ;; the frame is deleted it kills them with their buffers, and Emacs
+  ;; deletes this frame when the buffer that it shows is killed.
+  (let ((after-make-frame-functions
+         (remq 'persp-init-frame after-make-frame-functions)))
+    ;; Making a frame may select it.
+    (with-selected-frame frame
+      (make-frame
+       `((parent-frame . ,frame)
+         (minibuffer . ,(minibuffer-window frame))
+         (visibility . nil)
+         ;; The frame comes on the screen while the cursor is somewhere
+         ;; else.  A window system may give the keyboard to a frame that
+         ;; is shown, as macOS does, and the cursor goes after it.
+         (no-focus-on-map . t)
+         (no-other-frame . t)
+         (unsplittable . t)
+         ;; A terminal draws a border around a child frame that is
+         ;; decorated.  A window system would give it a title.
+         (undecorated . ,(display-graphic-p frame))
+         (child-frame-border-width . 1))))))
 
 (defun syringe--frame-show (frame buffer)
   "Make FRAME, which has one window, show BUFFER.
