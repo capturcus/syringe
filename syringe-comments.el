@@ -303,57 +303,79 @@ current line, and where there is no thread the pull request."
                     (syringe-comment-url comment)
                   (plist-get syringe--pull-request :url)))))
 
+(defvar-local syringe--verdict nil
+  "The verdict of the review whose summary is typed in this buffer.")
+
 (defvar-keymap syringe-summary-mode-map
-  "C-c C-c" #'exit-recursive-edit)
+  "C-c C-c" #'syringe-summary-done
+  "C-c C-k" #'syringe-summary-give-up)
 
 (define-derived-mode syringe-summary-mode nil "Syringe-Summary"
   "Major mode for the summary of a review, which is typed in the popup.
-\\[exit-recursive-edit] goes on with what is typed, which may be
-nothing; \\[abort-recursive-edit] gives the review up."
+\\[syringe-summary-done] goes on with what is typed, which may be
+nothing; \\[syringe-summary-give-up] gives the review up."
   (setq header-line-format
         (substitute-command-keys
-         " The summary of your review.  \\[exit-recursive-edit] goes on, \
-\\[abort-recursive-edit] gives up.")
+         " The summary of your review.  \\[syringe-summary-done] goes on, \
+\\[syringe-summary-give-up] gives up.")
         mode-line-format nil)
-  (add-hook 'post-command-hook #'syringe--chat-fit nil t))
+  (add-hook 'post-command-hook #'syringe--chat-fit nil t)
+  (add-hook 'kill-buffer-hook #'syringe--leave-popup nil t))
 
-(defun syringe--read-summary ()
-  "Let the user type the summary of a review in the popup, and return it."
-  (let ((buffer (generate-new-buffer "*syringe-summary*")))
-    (unwind-protect
-        (progn
-          (with-current-buffer buffer
-            (syringe-summary-mode))
-          (syringe--popup-enter (syringe--popup-display buffer))
-          (recursive-edit)
-          (with-current-buffer buffer
-            (string-trim (buffer-string))))
-      (syringe--popup-hide)
-      (kill-buffer buffer))))
+(defun syringe--verdict-words (verdict)
+  "Return VERDICT as it is shown: `request-changes' is \"request changes\"."
+  (string-replace "-" " " (symbol-name verdict)))
 
 (defun syringe-submit-review ()
   "Submit your pending comments to GitHub as one review.
-Ask for the verdict, then for a summary, which may stay empty, and
-ask once more before anything is sent.  From then on other people see
-the comments."
+Ask for the verdict, then open the popup for a summary, which may
+stay empty.  This sends nothing yet.  In the popup, \
+\\<syringe-summary-mode-map>\\[syringe-summary-done]
+goes on and \\[syringe-summary-give-up] gives the review up.
+
+If a summary is being typed already, it keeps its text and gets the
+new verdict."
   (interactive)
   (unless syringe--pull-request
     (user-error "No pull request is loaded"))
+  ;; The command ends here and the keys of the popup do the rest.  It
+  ;; does not wait for the summary in a recursive edit: other packages
+  ;; hook into those and expect an ordinary frame, which the popup is
+  ;; not.
   (let* ((verdict (syringe--choose "Verdict: "
                                    '(comment approve request-changes)
-                                   (lambda (verdict)
-                                     (string-replace "-" " "
-                                                     (symbol-name verdict)))))
-         (summary (syringe--read-summary))
-         (count (length (syringe--pending-comments))))
+                                   #'syringe--verdict-words))
+         (buffer (get-buffer-create syringe--summary-buffer)))
+    (with-current-buffer buffer
+      (unless (derived-mode-p 'syringe-summary-mode)
+        (syringe-summary-mode))
+      (setq syringe--verdict verdict))
+    (syringe--popup-enter (syringe--popup-display buffer))))
+
+(defun syringe-summary-done ()
+  "Go on with the review whose summary is typed in this buffer.
+Close the popup and ask once more before anything is sent.  From then
+on other people see the comments."
+  (interactive)
+  (let ((verdict syringe--verdict)
+        (summary (string-trim (buffer-string)))
+        (count (length (syringe--pending-comments))))
+    (kill-buffer)
     (when (y-or-n-p (format "Submit %d comment%s as \"%s\"? "
                             count (if (= count 1) "" "s")
-                            (string-replace "-" " " (symbol-name verdict))))
+                            (syringe--verdict-words verdict)))
       (syringe-github-submit syringe--root
                              (plist-get syringe--pull-request :id)
                              (plist-get syringe--pull-request :review)
                              verdict summary)
       (syringe--github-load))))
+
+(defun syringe-summary-give-up ()
+  "Give up the review whose summary is typed in this buffer.
+Nothing is sent, and your comments stay pending."
+  (interactive)
+  (kill-buffer)
+  (message "Nothing was submitted"))
 
 (provide 'syringe-comments)
 ;;; syringe-comments.el ends here

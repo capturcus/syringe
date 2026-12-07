@@ -913,6 +913,9 @@ is lost."
         syringe--folds nil
         syringe--drafts nil)
   (mapc #'kill-buffer (syringe--github-buffers))
+  ;; A summary that is being typed is of a review of this pull request.
+  (when (get-buffer syringe--summary-buffer)
+    (kill-buffer syringe--summary-buffer))
   (mapc #'delete-frame (seq-filter #'frame-live-p syringe--thread-frames))
   (setq syringe--thread-frames nil)
   (dolist (buffer (buffer-list))

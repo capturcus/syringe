@@ -172,6 +172,9 @@ have seen since stays in the list, marked, until the next load.")
 (defconst syringe--view-buffer "*syringe-pull-request*"
   "Name of the buffer that shows the view of the pull request.")
 
+(defconst syringe--summary-buffer "*syringe-summary*"
+  "Name of the buffer in which the summary of a review is typed.")
+
 ;;;; Git and files
 
 (defun syringe--git (root &rest args)

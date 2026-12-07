@@ -104,7 +104,7 @@ It shows the title and, while the robot thinks, what it is doing."
                  ('error "  —  failed")))))))
 
 (defun syringe--leave-popup ()
-  "Close the popup if it shows the conversation buffer that is being killed."
+  "Close the popup if it shows this buffer, which is being killed."
   (when (eq (syringe--popup-buffer) (current-buffer))
     (syringe--popup-hide)))
 

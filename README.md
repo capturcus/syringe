@@ -108,8 +108,9 @@ the pull request through `gh` and shows it:
    pending comments and the dots on comments stay with the pull
    request.
 7. At the end, `syringe-pending-comments` shows all your pending
-   comments.  `syringe-submit-review` asks for the verdict and a
-   summary, asks once more, and sends them.
+   comments.  `syringe-submit-review` asks for the verdict and opens
+   a popup for a summary.  `C-c C-c` there asks once more and sends
+   them; `C-c C-k` gives the review up.
 8. When you come back later, `g` in the diff loads the pull request
    again, and `syringe-unseen-changes` shows what happened meanwhile.
 
@@ -162,6 +163,13 @@ These keys are fixed, in a thread and in the view:
 | RET       | in what you type, a new line; on a link, go where it leads; elsewhere, go to the line of the thread in the code |
 | `q`       | leave the view or the thread                                    |
 | `g`       | load the pull request again                                     |
+
+And these in the popup for the summary of a review:
+
+| Key       | What it does                                                    |
+|-----------|-----------------------------------------------------------------|
+| `C-c C-c` | go on: one more question, then the review is sent               |
+| `C-c C-k` | give the review up; your comments stay pending                  |
 
 ## Colours
 
