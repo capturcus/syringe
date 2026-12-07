@@ -153,11 +153,7 @@ Return nil if there is no diff, or if the diff does not have the line."
         (cond ((syringe-conversation-code-file conversation)
                ;; A line that is lost in the code has no place here either.
                (unless (syringe-conversation-lost conversation)
-                 (syringe--diff-find
-                  (syringe-conversation-code-file conversation)
-                  (syringe-conversation-code-text conversation)
-                  nil
-                  (syringe-conversation-code-line conversation))))
+                 (syringe--diff-find-code-line conversation)))
               ;; A line that is only in the diff.
               ((syringe-conversation-diff-file conversation)
                (syringe--diff-find

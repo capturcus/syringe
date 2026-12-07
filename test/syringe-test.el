@@ -671,6 +671,29 @@ diff --git a/two.txt b/two.txt
           (should (equal (buffer-substring-no-properties (pos-bol) (pos-eol))
                          text)))))))
 
+(ert-deftest syringe-test-dot-on-common-line ()
+  "A dot has no twin on a line of the diff that only reads as its line does."
+  (syringe-test-with-repository
+    (syringe-test-add-braces)
+    (syringe-test-start)
+    ;; The diff does not show the closing brace of the second function.
+    (syringe-test-in-code "src/braces.rs" 7)
+    (syringe-toggle-dot)
+    (should-not (syringe-test-dots (get-buffer syringe--diff-buffer)))
+    ;; It shows the one of the first function, which gets its twin.
+    (syringe-test-in-code "src/braces.rs" 3)
+    (syringe-toggle-dot)
+    (with-current-buffer syringe--diff-buffer
+      (should (equal (mapcar (lambda (dot)
+                               (save-excursion
+                                 (goto-char (overlay-start dot))
+                                 (buffer-substring-no-properties
+                                  (pos-bol) (pos-eol))))
+                             (syringe--dots))
+                     '(" }")))
+      (should (eq (overlay-get (car (syringe--dots)) 'syringe-conversation)
+                  (car syringe--conversations))))))
+
 (ert-deftest syringe-test-dot-outside-code ()
   "A line that is only in the diff gets a dot there and a name that says so."
   (syringe-test-with-repository
