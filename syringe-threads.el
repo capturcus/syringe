@@ -742,28 +742,63 @@ frame is on the screen: what the minibuffer shows may need the place."
   (goto-char (syringe--position-of (cons (syringe-thread-id thread) 0)))
   (goto-char (nth 2 (syringe--input))))
 
+(defun syringe--scroll-room-in (window rows)
+  "Scroll WINDOW until it shows ROWS lines of room under the line of point.
+WINDOW is the selected one.  It is scrolled by whole lines of its
+buffer and by as few as it takes, and at most until the line of point
+is its first line."
+  ;; `recenter' is of no use here: it counts back from point, and that
+  ;; count leaves out the room of the threads further up.  What a
+  ;; window shows from a given start is counted right.
+  (let* ((height (window-body-height window))
+         (over (- (nth 1 (window-body-edges window))
+                  (nth 1 (window-edges window))))
+         (line (pos-bol))
+         (end (pos-eol))
+         (start (window-start window)))
+    (while (and (< start line)
+                (let ((place (pos-visible-in-window-p end window t)))
+                  (or (null place)
+                      (> (+ (- (nth 1 place) over) 1 rows) height))))
+      (setq start (save-excursion
+                    (goto-char start)
+                    (forward-line 1)
+                    (point)))
+      (set-window-start window start))))
+
 (defun syringe--enter-thread (thread)
   "Put the cursor into the frame of THREAD, which is under the current line.
-A folded thread is unfolded first.  The cursor goes to the first
-news of the thread that you have not seen, or else to its input line."
+A folded thread is unfolded first.  A thread that the window does not
+show all of is scrolled into it.  The cursor goes to the first news
+of the thread that you have not seen, or else to its input line."
   (let ((id (syringe-thread-id thread))
         (window (selected-window)))
     (when (syringe--folded-p thread)
       (setf (alist-get id syringe--folds nil nil #'equal) nil)
       (syringe--save))
-    (let ((frame nil)
-          (shown (lambda ()
-                   (syringe--arrange-threads)
-                   (seq-find (lambda (frame)
-                               (and (frame-visible-p frame)
-                                    (equal id (frame-parameter
-                                               frame 'syringe-thread))
-                                    (eq window (frame-parameter
-                                                frame 'syringe-window))))
-                             syringe--thread-frames))))
-      (unless (setq frame (funcall shown))
-        ;; The thread is below the end of the window.
-        (recenter 0)
+    (let* ((shown (lambda ()
+                    (syringe--arrange-threads)
+                    (seq-find (lambda (frame)
+                                (and (frame-visible-p frame)
+                                     (equal id (frame-parameter
+                                                frame 'syringe-thread))
+                                     (eq window (frame-parameter
+                                                 frame 'syringe-window))))
+                              syringe--thread-frames)))
+           (frame (funcall shown)))
+      (unless (and frame
+                   (= (frame-height frame)
+                      (syringe--thread-height thread window)))
+        ;; The thread is below the end of the window, or a part of it
+        ;; is.  Bring in the room of the threads under this line, down
+        ;; to this one.
+        (syringe--scroll-room-in
+         window
+         (cl-loop for other in (syringe--threads-at-line)
+                  sum (if (syringe--folded-p other)
+                          1
+                        (+ 2 (syringe--thread-height other window)))
+                  until (eq other thread)))
         (setq frame (or (funcall shown)
                         (user-error "This window has no room for the thread"))))
       (select-frame-set-input-focus frame)

@@ -2599,6 +2599,11 @@ alt=\"High severity\" width=\"62\"></picture> [Pin it](https://example.com/1)\n\
 (ert-deftest syringe-test-open-thread ()
   "The cursor goes into the thread under a line and comes back."
   (syringe-test-with-pull-request
+    (plist-put syringe-test-pull :threads
+               (append (plist-get syringe-test-pull :threads)
+                       (list (syringe-test-thread
+                              "T5" 59 (syringe-test-line 60)
+                              (list (syringe-test-comment "C6" "bob" "Last."))))))
     (syringe-test-start)
     (syringe-test-in-code "src/main.rs" 5)
     (should-error (syringe-open-thread) :type 'user-error)
@@ -2616,7 +2621,33 @@ alt=\"High severity\" width=\"62\"></picture> [Pin it](https://example.com/1)\n\
     (syringe-open-thread)
     (should (equal (syringe--input)
                    (list syringe--thread (point) (point))))
-    (syringe-open-thread)))
+    (syringe-open-thread)
+    ;; A thread whose line is the last one of the window is out of
+    ;; sight.  The window scrolls just far enough to show all of it:
+    ;; its three lines and its border, under its line.
+    (let ((row (lambda ()
+                 (nth 1 (pos-visible-in-window-p (point) nil t))))
+          (height (window-body-height)))
+      (goto-char (syringe--line-start 58))
+      (set-window-start nil (syringe--line-start 21))
+      (should (= (funcall row) (- height 1)))
+      (syringe-open-thread)
+      (should (eq (selected-frame) (syringe-test-thread-frame "T5")))
+      (should (= (frame-height) 3))
+      (syringe-open-thread)
+      (should (= (funcall row) (- height 6)))
+      ;; So it does for a thread that it shows a part of.
+      (set-window-start nil (syringe--line-start 24))
+      (should (= (funcall row) (- height 4)))
+      (syringe-open-thread)
+      (should (= (frame-height) 3))
+      (syringe-open-thread)
+      (should (= (funcall row) (- height 6)))
+      ;; A thread that it shows all of stays where it is.
+      (set-window-start nil (syringe--line-start 40))
+      (syringe-open-thread)
+      (syringe-open-thread)
+      (should (= (funcall row) 18)))))
 
 (ert-deftest syringe-test-typing-in-thread ()
   "The cursor stays in a thread while its frame grows with what is typed."
