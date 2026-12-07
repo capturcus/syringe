@@ -63,7 +63,9 @@ pinned, `syringe-open-conversation` goes to it from anywhere, other
 dots do not open, and no new dot can be made.
 
 In a conversation, RET sends what you typed.  A reference such as
-`src/main.c:42` in an answer is a link: RET on it goes to that line.
+`src/main.c:42` in an answer is a link: RET on it goes to that line
+and pins the conversation, so that it stays beside the code.
+`syringe-pin-conversation` lets it go again.
 
 The colour of a dot is the state of its conversation: blue for nothing
 new, orange while the robot thinks, green for an answer that you have

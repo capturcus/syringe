@@ -129,8 +129,9 @@ to lines of code become links."
 
 (defun syringe--add-links (start end &optional files)
   "Turn references such as src/main.c:42 between START and END into links.
-RET on a link goes to that line in the live code.  With FILES non-nil,
-the name of a file without a line is a link too, to the file."
+RET on a link goes to that line in the live code, and pins the
+conversation that the link is in.  With FILES non-nil, the name of a
+file without a line is a link too, to the file."
   (when syringe--root
     (save-excursion
       (goto-char start)
@@ -157,8 +158,13 @@ the name of a file without a line is a link too, to the file."
 
 (defun syringe--visit (file line)
   "Go to LINE of FILE in the code window.
-With LINE nil, go to FILE, where the cursor last was in it."
-  (let ((buffer (find-file-noselect file)))
+With LINE nil, go to FILE, where the cursor last was in it.
+
+From a conversation, pin the conversation too; see
+`syringe-pin-conversation'.  It would close as the cursor leaves it
+for a line without a dot, and it is what says why to look there."
+  (let ((conversation syringe--conversation)
+        (buffer (find-file-noselect file)))
     ;; From the popup or the frame of a thread.  A window system leaves
     ;; the keyboard in the frame that has it until it is told to move
     ;; it, and the next key would bring the cursor back there.
@@ -167,13 +173,17 @@ With LINE nil, go to FILE, where the cursor last was in it."
     (syringe--show-code buffer
                         (with-current-buffer buffer
                           (if line (syringe--line-start (1- line)) (point)))
-                        t)))
+                        t)
+    ;; Last, so that the popup goes beside the window of the code.
+    (when (and conversation (not (eq conversation syringe--pinned)))
+      (syringe--pin conversation))))
 
 (defun syringe-next-link ()
   "Move to the next link in the conversation, the thread or the view.
 A link is a reference to a line of code in an answer of the robot, or
 to a file or a line of code in a comment of the pull request.  RET on
-it goes there.  After the last link comes the first."
+it goes there; from a conversation, that pins the conversation, so
+that it stays on the screen.  After the last link comes the first."
   (interactive)
   (or (forward-button 1 t nil t)
       (user-error "There are no links here")))

@@ -1585,10 +1585,12 @@ code: it was deleted or rewritten.")))
     (should (equal (button-label (button-at (point))) "src/main.rs:10"))
     (syringe-previous-link)
     (should (equal (button-label (button-at (point))) "notes.txt:2"))
-    ;; A link leads out of the popup, which then closes.  The keyboard
-    ;; is sent after the cursor: a terminal has one for all its frames,
-    ;; but a window system would leave it with the popup.
+    ;; A link leads out of the popup and pins the conversation, which
+    ;; so stays on the screen, beside the window of the code.  The
+    ;; keyboard is sent after the cursor: a terminal has one for all
+    ;; its frames, but a window system would leave it with the popup.
     (should (syringe--in-popup-p))
+    (should-not syringe--pinned)
     (let* ((main (frame-parent))
            (sent nil)
            (send (symbol-function 'select-frame-set-input-focus)))
@@ -1602,7 +1604,26 @@ code: it was deleted or rewritten.")))
     (should (= (line-number-at-pos) 2))
     (should (eq (syringe--window-role (selected-window)) 'code))
     (run-hooks 'post-command-hook)
-    (should-not (syringe--popup-open-p))))
+    (let ((conversation (car syringe--conversations)))
+      (should (eq syringe--pinned conversation))
+      (should (eq (syringe-test-popup) conversation))
+      (should (frame-parameter syringe--popup 'syringe-pinned))
+      (should (eq (frame-parameter syringe--popup 'syringe-beside)
+                  (selected-window)))
+      ;; A link in a conversation that is pinned already leaves it so.
+      (syringe-open-conversation)
+      (syringe-next-link)
+      (push-button)
+      (run-hooks 'post-command-hook)
+      (should (file-equal-p buffer-file-name (syringe-test-path "src/main.rs")))
+      (should (= (line-number-at-pos) 10))
+      (should (eq syringe--pinned conversation))
+      (should (eq (syringe-test-popup) conversation))
+      ;; The command that pins lets the conversation go.  It then
+      ;; closes, as it does on any line without a dot.
+      (syringe-pin-conversation)
+      (should-not syringe--pinned)
+      (should-not (syringe-test-popup)))))
 
 (ert-deftest syringe-test-closed-while-thinking ()
   "A review that is closed while the robot thinks opens with a failure."

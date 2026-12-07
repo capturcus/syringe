@@ -44,6 +44,8 @@
 ;; at a time; a message that is sent meanwhile waits for its turn.
 ;; In an answer, a reference such as src/main.c:42 is a link: move the
 ;; cursor onto it and press RET to go to that line in the live code.
+;; The conversation is then pinned: it stays on the screen beside the
+;; code until `syringe-pin-conversation' lets it go.
 ;;
 ;; The windows are recognized by what they show, not by where they are:
 ;; resize them, move buffers between them, close and reopen them.  The

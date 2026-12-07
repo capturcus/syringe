@@ -633,7 +633,9 @@ With the cursor on the line of a dot or in a conversation, pin that
 conversation; if another one was pinned, it is not any more.  On the
 pinned conversation itself and anywhere else, unpin.  After that the
 conversation closes, unless the cursor is in it or on the line of
-its dot."
+its dot.
+
+A conversation is also pinned when a link in it is followed."
   (interactive)
   (let ((here (if (derived-mode-p 'syringe-chat-mode)
                   (buffer-local-value 'syringe--conversation (current-buffer))
