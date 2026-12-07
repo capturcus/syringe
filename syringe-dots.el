@@ -460,21 +460,26 @@ window and the cursor stays where it is; on any other line the popup
 closes.  Nothing happens while the cursor is in the popup or in the
 minibuffer.
 
-While a conversation is pinned, the popup shows that one whatever
-line point is on; see `syringe-pin-conversation'."
+While the summary of a review is typed, the popup shows the summary
+whatever line point is on; see `syringe-submit-review'.  Else, while
+a conversation is pinned, it shows that one; see
+`syringe-pin-conversation'."
   (unless (or (syringe--in-popup-p) (minibufferp))
     ;; An error here would make Emacs drop this function from the hook.
     (with-demoted-errors "Syringe: %S"
-      (if syringe--pinned
-          (syringe--popup-keep (syringe--chat-buffer syringe--pinned))
-        (let ((place (syringe--place)))
-          (unless (equal place syringe--followed)
-            (setq syringe--followed place)
-            (let ((conversation (syringe--conversation-at-line)))
-              (if (not conversation)
-                  (syringe--popup-hide)
-                (syringe--popup-show conversation)
-                (syringe--mark-read conversation)))))))))
+      (cond ((get-buffer syringe--summary-buffer)
+             (syringe--popup-keep (get-buffer syringe--summary-buffer)))
+            (syringe--pinned
+             (syringe--popup-keep (syringe--chat-buffer syringe--pinned)))
+            (t
+             (let ((place (syringe--place)))
+               (unless (equal place syringe--followed)
+                 (setq syringe--followed place)
+                 (let ((conversation (syringe--conversation-at-line)))
+                   (if (not conversation)
+                       (syringe--popup-hide)
+                     (syringe--popup-show conversation)
+                     (syringe--mark-read conversation))))))))))
 
 (add-hook 'post-command-hook #'syringe--follow)
 
@@ -561,7 +566,10 @@ is lost and has no dot."
                           (buffer-local-value 'syringe--conversation
                                               (current-buffer))
                         (syringe--conversation-at-line))))
-    (cond ((and (null conversation) syringe--pinned)
+    (cond ((and (null conversation) (get-buffer syringe--summary-buffer))
+           (user-error "The summary of a review is open; finish it or \
+give it up first"))
+          ((and (null conversation) syringe--pinned)
            (user-error "A conversation is pinned; unpin it first, with \
 `syringe-pin-conversation'"))
           ((null conversation)
@@ -592,13 +600,19 @@ popup, to the end of the conversation, and from there back to where
 it came from.  The popup stays on the screen.
 
 While a conversation is pinned, go to that one from wherever the
-cursor is.  See `syringe-pin-conversation'."
+cursor is.  See `syringe-pin-conversation'.  While the summary of a
+review is typed, go to the summary instead of any conversation."
   (interactive)
-  (if (syringe--in-popup-p)
-      (syringe--popup-leave)
-    (syringe--open-chat (or syringe--pinned
-                            (syringe--conversation-at-line)
-                            (user-error "No conversation is open here")))))
+  (let ((summary (get-buffer syringe--summary-buffer)))
+    (cond ((syringe--in-popup-p)
+           (syringe--popup-leave))
+          (summary
+           (syringe--popup-enter (syringe--popup-display summary)))
+          (t
+           (syringe--open-chat
+            (or syringe--pinned
+                (syringe--conversation-at-line)
+                (user-error "No conversation is open here")))))))
 
 (defun syringe-pin-conversation ()
   "Pin the conversation that is open, or unpin the one that is pinned.

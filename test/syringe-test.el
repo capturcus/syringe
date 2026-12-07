@@ -2845,6 +2845,57 @@ Comment on the whole file instead"
     (should-not (get-buffer syringe--summary-buffer))
     (should-not (syringe--in-popup-p))))
 
+(ert-deftest syringe-test-summary-stays ()
+  "The summary of a review stays on the screen until it is finished."
+  (syringe-test-with-pull-request
+    (syringe-test-start)
+    (let ((conversation (syringe-test-dot 5)))
+      (syringe-test-choose "comment" #'syringe-submit-review)
+      (insert "Half a summary")
+      (let ((summary (current-buffer)))
+        ;; Leaving the popup does not close it.
+        (syringe-open-conversation)
+        (should-not (syringe--in-popup-p))
+        ;; It stays on a line without a dot, and on the line of a dot,
+        ;; whose conversation does not open.
+        (dolist (line '(20 5))
+          (syringe-test-in-code "src/main.rs" line)
+          (run-hooks 'post-command-hook)
+          (should (syringe--popup-open-p))
+          (should (eq (syringe--popup-buffer) summary)))
+        ;; A new dot is refused.
+        (syringe-test-in-code "src/main.rs" 20)
+        (should-error (syringe-toggle-dot) :type 'user-error)
+        (should (equal syringe--conversations (list conversation)))
+        ;; The key for a conversation goes to the summary, which has
+        ;; what was typed, and not to the conversation of the line.
+        (syringe-test-in-code "src/main.rs" 5)
+        (syringe-open-conversation)
+        (should (syringe--in-popup-p))
+        (should (equal (syringe-test-text) "Half a summary"))
+        ;; Once the review is given up, the usual rule holds again.
+        (call-interactively (key-binding (kbd "C-c C-k")))
+        ;; After a command, the buffer of the selected window is current.
+        (set-buffer (window-buffer))
+        (run-hooks 'post-command-hook)
+        (should (eq (syringe-test-popup) conversation))
+        (syringe-test-in-code "src/main.rs" 20)
+        (run-hooks 'post-command-hook)
+        (should-not (syringe-test-popup)))
+      ;; A summary takes the popup from a pinned conversation, which
+      ;; comes back after it.
+      (syringe-test-in-code "src/main.rs" 5)
+      (syringe-pin-conversation)
+      (syringe-test-in-code "src/main.rs" 20)
+      (syringe-test-choose "comment" #'syringe-submit-review)
+      (should (equal (buffer-name) syringe--summary-buffer))
+      (should-not (frame-parameter syringe--popup 'syringe-pinned))
+      (call-interactively (key-binding (kbd "C-c C-k")))
+      (set-buffer (window-buffer))
+      (run-hooks 'post-command-hook)
+      (should (eq (syringe-test-popup) conversation))
+      (should (frame-parameter syringe--popup 'syringe-pinned)))))
+
 (ert-deftest syringe-test-view ()
   "The view shows the whole pull request, in the order of the code."
   (syringe-test-with-pull-request

@@ -110,7 +110,9 @@ the pull request through `gh` and shows it:
 7. At the end, `syringe-pending-comments` shows all your pending
    comments.  `syringe-submit-review` asks for the verdict and opens
    a popup for a summary.  `C-c C-c` there asks once more and sends
-   them; `C-c C-k` gives the review up.
+   them; `C-c C-k` gives the review up.  Until then the popup stays
+   on the screen, and `syringe-open-conversation` goes in and out of
+   it.
 8. When you come back later, `g` in the diff loads the pull request
    again, and `syringe-unseen-changes` shows what happened meanwhile.
 

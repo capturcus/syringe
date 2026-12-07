@@ -333,6 +333,10 @@ stay empty.  This sends nothing yet.  In the popup, \
 \\<syringe-summary-mode-map>\\[syringe-summary-done]
 goes on and \\[syringe-summary-give-up] gives the review up.
 
+Until then the popup shows the summary wherever the cursor goes,
+`syringe-open-conversation' goes in and out of it, the conversations
+of dots do not open and no new dot can be made.
+
 If a summary is being typed already, it keeps its text and gets the
 new verdict."
   (interactive)
