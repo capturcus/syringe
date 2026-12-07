@@ -2003,6 +2003,19 @@ esac
 pullRequestReviewThreadId:$thread,body:$text}){comment{id}}}"
                        "-f" "review=R" "-f" "thread=T"
                        "-f" "text=@file is not read")))
+      ;; A variable without a value is declared all the same: the
+      ;; mutation names it, and GitHub refuses a name that is not declared.
+      (syringe-github-submit directory "P" "R" 'request-changes "")
+      (should (equal (split-string (with-temp-buffer
+                                     (insert-file-contents arguments)
+                                     (buffer-string))
+                                   "\n" t)
+                     '("api" "graphql" "-f"
+                       "query=mutation($review:ID!,\
+$event:PullRequestReviewEvent!,$summary:String)\
+{submitPullRequestReview(input:{pullRequestReviewId:$review,\
+event:$event,body:$summary}){pullRequestReview{id}}}"
+                       "-f" "review=R" "-f" "event=REQUEST_CHANGES")))
       (should (equal (cadr (should-error
                             (syringe-github-resolve directory "T" t)))
                      "GitHub refused: no such thread")))))

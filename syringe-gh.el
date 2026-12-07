@@ -197,27 +197,26 @@ or with nil and the reason if it failed or is not installed."
 CHANGE is the text of a GraphQL mutation without its variables, and
 the answer is the data of the mutation.  VARIABLES are its variables,
 a property list of names such as :path, with their GraphQL types, and
-values; a variable whose value is nil is left out."
-  (let ((used (cl-loop for (name type value) on variables by #'cdddr
-                       when value collect (list name type value))))
+values.  A variable whose value is nil is declared and given no
+value: GitHub then reads CHANGE as if the field that the variable
+stands in were not there."
+  (let ((variables (cl-loop for (name type value) on variables by #'cdddr
+                            collect (list (substring (symbol-name name) 1)
+                                          type value))))
     (cdar (alist-get
            'data
            (apply #'syringe-github--call directory "api" "graphql"
                   "-f" (format "query=mutation(%s){%s}"
                                (mapconcat (pcase-lambda (`(,name ,type ,_))
-                                            (format "$%s:%s"
-                                                    (substring (symbol-name name)
-                                                               1)
-                                                    type))
-                                          used ",")
+                                            (format "$%s:%s" name type))
+                                          variables ",")
                                change)
-                  (cl-loop for (name _type value) in used
+                  (cl-loop for (name _type value) in variables
                            ;; -F would read a text that starts with @
                            ;; from a file.
+                           when value
                            append (list (if (integerp value) "-F" "-f")
-                                        (format "%s=%s"
-                                                (substring (symbol-name name) 1)
-                                                value))))))))
+                                        (format "%s=%s" name value))))))))
 
 (defun syringe--hunk-lines (hunk side)
   "Return the lines that SIDE of the diff has in HUNK, the last one first.
