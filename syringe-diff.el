@@ -113,6 +113,36 @@ none.  The current buffer is the diff."
        nil))
     found))
 
+(defun syringe--diff-find-code-line (conversation)
+  "Return the start of the line of the diff that shows the line of CONVERSATION.
+That is a line of the file as it is now, which CONVERSATION remembers
+in its `code-' slots.  Return nil if the diff does not show the line.
+The current buffer is the diff.
+
+The line is looked for in the file as it is on disk, which the diff
+was taken from; see `syringe--find-code-line'.  Then the diff shows
+that line of the file or it does not.  A line of the diff that only
+reads the same is another line: a closing brace reads the same all
+over a file."
+  (let* ((file (syringe-conversation-code-file conversation))
+         (path (expand-file-name file syringe--root))
+         (lines (and (file-regular-p path)
+                     (with-temp-buffer
+                       (insert-file-contents path)
+                       (syringe--lines))))
+         (index (and lines (syringe--find-code-line conversation lines))))
+    (when index
+      (syringe--each-diff-line
+       (lambda (this kind number)
+         (and (equal this file)
+              (not (eq kind ?-))
+              (= number (1+ index))
+              ;; A diff that is older than the file may have another
+              ;; line under this number.
+              (equal (aref lines index)
+                     (buffer-substring-no-properties (1+ (point)) (pos-eol)))
+              (point)))))))
+
 (defun syringe--diff-position (conversation)
   "Return the position in the diff of the line of CONVERSATION, or nil.
 Return nil if there is no diff, or if the diff does not have the line."

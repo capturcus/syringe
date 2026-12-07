@@ -262,6 +262,22 @@ line 40 of it, adds a line to notes.txt and deletes src/gone.rs."
     (syringe-test-git "add" "--all")
     (syringe-test-git "commit" "-q" "-m" "two\n\nWhy the second commit.")))
 
+(defun syringe-test-add-braces ()
+  "Add two commits about src/braces.rs, a file with two functions.
+The first adds the file.  The second, which is the last commit then,
+changes the body of the first function.  Its diff shows the closing
+brace of that function and not the one of the second, which reads
+the same."
+  (let ((file (lambda (call)
+                (format "fn one() {\n    %s\n}\n\nfn two() {\n    second();\n}\n"
+                        call))))
+    (syringe-test-write "src/braces.rs" (funcall file "first();"))
+    (syringe-test-git "add" "--all")
+    (syringe-test-git "commit" "-q" "-m" "three")
+    (syringe-test-write "src/braces.rs" (funcall file "first(1);"))
+    (syringe-test-git "add" "--all")
+    (syringe-test-git "commit" "-q" "-m" "four")))
+
 (defun syringe-test-clean-up ()
   "Close the review of the running test and remove its repository."
   (syringe--close-review)
@@ -2362,6 +2378,41 @@ See `syringe-test-call-with-pull-request'."
                               (insert "// new\n")))
     (should (equal (syringe-test-threads (syringe-test-main))
                    '((1 "T6") (11 "T1" "T5") (21 "T2"))))))
+
+(ert-deftest syringe-test-thread-on-common-line ()
+  "A thread is not put under a line that only reads as its line does."
+  (syringe-test-with-pull-request
+    (syringe-test-add-braces)
+    ;; A thread on each closing brace, started on a commit that had the
+    ;; braces two lines further down.
+    (plist-put syringe-test-pull :threads
+               (list (syringe-test-thread
+                      "B1" 5 "}"
+                      (list (syringe-test-comment "C1" "bob" "One."))
+                      :path "src/braces.rs"
+                      :above '("    first(1);" "fn one() {"))
+                     (syringe-test-thread
+                      "B2" 9 "}"
+                      (list (syringe-test-comment "C2" "bob" "Two."))
+                      :path "src/braces.rs"
+                      :above '("    second();" "fn two() {" ""))))
+    (syringe-test-start)
+    (syringe-test-in-code "src/braces.rs" 1)
+    ;; The code has both braces, and each has its thread.
+    (should (equal (syringe-test-threads (current-buffer))
+                   '((3 "B1") (7 "B2"))))
+    ;; The diff shows the first brace only.  The thread on the second
+    ;; one has no line there; it does not join the other thread.
+    (with-current-buffer syringe--diff-buffer
+      (should (equal (mapcar (lambda (place)
+                               (save-excursion
+                                 (goto-char (syringe--line-start
+                                             (1- (car place))))
+                                 (cons (buffer-substring-no-properties
+                                        (pos-bol) (pos-eol))
+                                       (cdr place))))
+                             (syringe-test-threads (current-buffer)))
+                     '((" }" "B1")))))))
 
 (ert-deftest syringe-test-thread-frames ()
   "A thread is shown in a frame over the blank lines under its line."

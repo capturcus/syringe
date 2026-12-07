@@ -426,30 +426,39 @@ Each holds the threads under one line, in its property `syringe-threads'."
 The current buffer is the diff or visits a file of the review.  The
 line is found by how it reads, as a dot finds its line: the thread
 may have been started on another commit than the one that is checked
-out.  A thread about a whole file sits under the first line of the
-file, and in the diff under the line that names the file."
-  (let ((path (syringe-thread-path thread))
-        (text (syringe-thread-text thread))
-        (left (eq (syringe-thread-side thread) 'left)))
+out.  The diff has the line only if it shows that very line of the
+file, not one that reads the same; a removed line, which no file has,
+is found in the diff by how it reads alone.  A thread about a whole
+file sits under the first line of the file, and in the diff under the
+line that names the file."
+  (let* ((path (syringe-thread-path thread))
+         (text (syringe-thread-text thread))
+         (left (eq (syringe-thread-side thread) 'left))
+         ;; What a dot would remember of the line.
+         (line (and text
+                    (syringe--conversation-create
+                     :code-file path
+                     :code-text text
+                     :code-line (syringe-thread-line thread)
+                     :code-above (syringe-thread-above thread)))))
     (cond ((derived-mode-p 'syringe-diff-mode)
-           (if text
-               (syringe--diff-find path text left (syringe-thread-line thread))
-             (save-excursion
-               (goto-char (point-min))
-               (and (re-search-forward
-                     (format "^\\+\\+\\+ b/%s$" (regexp-quote path)) nil t)
-                    (pos-bol)))))
+           (cond ((null text)
+                  (save-excursion
+                    (goto-char (point-min))
+                    (and (re-search-forward
+                          (format "^\\+\\+\\+ b/%s$" (regexp-quote path))
+                          nil t)
+                         (pos-bol))))
+                 (left
+                  (syringe--diff-find path text t (syringe-thread-line thread)))
+                 (t (syringe--diff-find-code-line line))))
           ((or left
                (not (equal path (file-relative-name buffer-file-name
                                                     syringe--root))))
            nil)
           ((null text) (point-min))
-          (t (when-let* ((index (syringe--find-code-line
-                                 (syringe--conversation-create
-                                  :code-text text
-                                  :code-line (syringe-thread-line thread)
-                                  :code-above (syringe-thread-above thread))
-                                 (syringe--lines))))
+          (t (when-let* ((index (syringe--find-code-line line
+                                                         (syringe--lines))))
                (syringe--line-start index))))))
 
 (defun syringe--put-threads ()
