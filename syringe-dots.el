@@ -14,6 +14,7 @@
 
 ;; These are defined in parts that are loaded after this one.
 (declare-function syringe--ask-next "syringe-robot" ())
+(declare-function syringe--chat-buffer "syringe-chat" (conversation))
 (declare-function syringe--diff-line-info "syringe-diff" ())
 (declare-function syringe--diff-position "syringe-diff" (conversation))
 (declare-function syringe--github-buffers "syringe-github" ())
@@ -450,17 +451,6 @@ the selected window: a window gets a new one whenever it is selected,
 which tells a new visit to the window from the one before."
   (list (current-buffer) (pos-bol) (window-use-time)))
 
-(defun syringe--keep-pinned ()
-  "Keep the pinned conversation on the screen.
-It sits beside the window that the cursor is in, so it moves when
-the cursor goes to another window.  It also comes back after the
-popup was used for something else."
-  (unless (and (syringe--popup-open-p)
-               (syringe--pinned-shown-p)
-               (eq (frame-parameter syringe--popup 'syringe-beside)
-                   (frame-selected-window (syringe--main-frame))))
-    (syringe--popup-show syringe--pinned)))
-
 (defun syringe--follow ()
   "Open the popup with the conversation of point's line, or close it.
 This runs after every command.  It acts only when point has come to
@@ -476,7 +466,7 @@ line point is on; see `syringe-pin-conversation'."
     ;; An error here would make Emacs drop this function from the hook.
     (with-demoted-errors "Syringe: %S"
       (if syringe--pinned
-          (syringe--keep-pinned)
+          (syringe--popup-keep (syringe--chat-buffer syringe--pinned))
         (let ((place (syringe--place)))
           (unless (equal place syringe--followed)
             (setq syringe--followed place)

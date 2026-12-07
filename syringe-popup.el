@@ -282,6 +282,17 @@ The cursor stays where it is.  Return the popup."
     (syringe--popup-raise)
     syringe--popup))
 
+(defun syringe--popup-keep (buffer)
+  "Keep BUFFER on the screen, in the popup.
+The popup sits beside the window that the cursor is in, so it moves
+when the cursor goes to another window.  BUFFER also comes back
+after the popup was used for something else."
+  (unless (and (syringe--popup-open-p)
+               (eq (syringe--popup-buffer) buffer)
+               (eq (frame-parameter syringe--popup 'syringe-beside)
+                   (frame-selected-window (syringe--main-frame))))
+    (syringe--popup-display buffer)))
+
 (defun syringe--popup-enter (popup)
   "Put the cursor into POPUP, the popup, and note where it comes from."
   (unless (syringe--in-popup-p)
