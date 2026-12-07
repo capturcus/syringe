@@ -2719,6 +2719,103 @@ alt=\"High severity\" width=\"62\"></picture> [Pin it](https://example.com/1)\n\
     (should-not syringe-thread-lines-mode)
     (should-not (command-remapping 'next-line))))
 
+(ert-deftest syringe-test-relative-line ()
+  "A relative line number in two parts goes to a line of a thread."
+  (should (equal (syringe--relative-line "5") '(5)))
+  (should (equal (syringe--relative-line " -12 ") '(-12)))
+  (should (equal (syringe--relative-line "3.2") '(3 . 2)))
+  (should (equal (syringe--relative-line ".4") '(0 . 4)))
+  (should (equal (syringe--relative-line "-2.10") '(-2 . 10)))
+  (dolist (text '("" "-" "." "3." "x" "1.2.3" "1 2"))
+    (should-error (syringe--relative-line text) :type 'user-error))
+  ;; Where there are no threads the number moves by lines.
+  (with-temp-buffer
+    (insert "one\ntwo\nthree\n")
+    (goto-char (point-min))
+    (syringe-goto-relative-line "2")
+    (should (looking-at-p "three"))
+    (syringe-goto-relative-line "-1")
+    (should (looking-at-p "two"))
+    (should-error (syringe-goto-relative-line "1.1") :type 'user-error)
+    (should (looking-at-p "two")))
+  (syringe-test-with-pull-request
+    ;; A second thread under line 10.
+    (plist-put syringe-test-pull :threads
+               (append (plist-get syringe-test-pull :threads)
+                       (list (syringe-test-thread
+                              "T5" 10 (syringe-test-line 10 "CHANGED ten")
+                              (list (syringe-test-comment "C6" "bob" "Too."))))))
+    (syringe-test-start)
+    (syringe-test-in-code "src/main.rs" 9)
+    (let* ((code (current-buffer))
+           (unseen (length (syringe--unseen)))
+           (where (lambda ()
+                    (if syringe--thread
+                        (list (syringe-thread-id syringe--thread)
+                              (line-number-at-pos))
+                      (line-number-at-pos nil t))))
+           (go (lambda (number)
+                 (syringe-goto-relative-line number)
+                 ;; What follows every command of a key.
+                 (run-hooks 'post-command-hook)
+                 (funcall where)))
+           (numbers (lambda (id)
+                      (with-current-buffer
+                          (syringe--thread-buffer
+                           (seq-find (lambda (thread)
+                                       (equal (syringe-thread-id thread) id))
+                                     (syringe--threads)))
+                        (list display-line-numbers
+                              display-line-numbers-offset)))))
+      ;; A plain number moves by lines of the code, past the threads
+      ;; under line 10.
+      (should (equal (funcall go "3") 12))
+      (should (equal (funcall go "-3") 9))
+      (should (eq (selected-frame) (syringe--main-frame)))
+      ;; Line 10 is one line down.  The first thread under it has five
+      ;; lines and the second one three, numbered 6 to 8.
+      (should (equal (funcall go "1.2") '("T1" 2)))
+      (should (= (current-column) 0))
+      ;; In a thread, a number that starts with the dot is a line of
+      ;; the threads under the same line.
+      (should (equal (funcall go ".4") '("T1" 4)))
+      (should (equal (funcall go ".6") '("T5" 1)))
+      (should (equal (funcall go "0.1") '("T1" 1)))
+      ;; What the cursor has come to is seen.
+      (should (< (length (syringe--unseen)) unseen))
+      ;; There a plain number counts the lines of the code from the
+      ;; line that the thread is under.
+      (should (equal (funcall go "2") 12))
+      (should (eq (selected-frame) (syringe--main-frame)))
+      (should (equal (funcall go "-2.8") '("T5" 3)))
+      (should (equal (funcall go "0") 10))
+      (should (eq (selected-frame) (syringe--main-frame)))
+      ;; A line that no thread has leaves the cursor where it is, in
+      ;; the code and in a thread.
+      (should-error (syringe-goto-relative-line ".9") :type 'user-error)
+      (should-error (syringe-goto-relative-line ".0") :type 'user-error)
+      (should-error (syringe-goto-relative-line "1.1") :type 'user-error)
+      (should (equal (funcall where) 10))
+      (should (equal (funcall go ".3") '("T1" 3)))
+      (should-error (syringe-goto-relative-line "1.1") :type 'user-error)
+      (should (equal (funcall where) '("T1" 3)))
+      (should (equal (funcall go "0") 10))
+      ;; The threads show their numbers only if the code shows line
+      ;; numbers.  They count on from one thread to the next.
+      (should (equal (funcall numbers "T1") '(nil 0)))
+      (with-current-buffer code
+        (setq display-line-numbers 'relative))
+      (syringe--arrange-threads)
+      (should (equal (funcall numbers "T1") '(t 0)))
+      (should (equal (funcall numbers "T5") '(t 5)))
+      ;; A folded thread has no lines.
+      (syringe-fold-thread)
+      (syringe--arrange-threads)
+      (should (equal (funcall numbers "T5") '(t 0)))
+      (should (equal (funcall go ".1") '("T5" 1)))
+      (should-error (syringe-goto-relative-line ".4") :type 'user-error)
+      (should (equal (funcall where) '("T5" 1))))))
+
 (ert-deftest syringe-test-typing-in-thread ()
   "The cursor stays in a thread while its frame grows with what is typed."
   (syringe-test-with-pull-request

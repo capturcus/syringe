@@ -87,6 +87,15 @@ the pull request through `gh` and shows it:
   folded, line by line, as if the thread were lines of the file.
   `syringe-open-thread` goes straight in, to the first news, and comes
   back.
+- When the window of the code shows line numbers, the lines of a
+  thread have numbers too.  They start at 1 under each line of the
+  code, and with several threads under one line they go on from one
+  thread to the next.  `syringe-goto-relative-line` takes a relative
+  line number as the window shows it, and with a dot a line of a
+  thread: `3.2` is the second line of the thread under the line that
+  is three lines down, `.2` the second line of the thread under this
+  line.  In a thread a plain number goes back to the code, counted
+  from the line that the thread is under.
 - A resolved thread that you have seen is folded into one line, on a
   grey background.
 - A comment is shown as it was written, but without its HTML: an image
@@ -151,6 +160,7 @@ the pull request through `gh` and shows it:
 | Command                       | Key below | What it does                                  |
 |-------------------------------|-----------|-----------------------------------------------|
 | `syringe-open-thread`         | `C-M-o`   | go into the thread under this line, or come back |
+| `syringe-goto-relative-line`  | `M-q`     | go to the line a relative line number away, or with a dot (`3.2`) to a line of a thread |
 | `syringe-next-thread`         | `C-M-k`   | go to the next thread that is not resolved; in the view, to the next comment or thread |
 | `syringe-previous-thread`     | `C-M-j`   | go to the previous one                        |
 | `syringe-list-threads`        | `C-M-l`   | choose a thread from a list                   |
@@ -211,6 +221,7 @@ stay what they are there, and the links get `M-n` and `M-p`.
   (keymap-set syringe-chat-mode-map "M-j" #'syringe-previous-link)
 
   (global-set-key (kbd "C-M-o") #'syringe-open-thread)
+  (global-set-key (kbd "M-q") #'syringe-goto-relative-line)
   (global-set-key (kbd "C-M-k") #'syringe-next-thread)
   (global-set-key (kbd "C-M-j") #'syringe-previous-thread)
   (global-set-key (kbd "C-M-l") #'syringe-list-threads)

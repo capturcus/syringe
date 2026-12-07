@@ -596,6 +596,52 @@ the code."
     (add-face-text-property 0 (length room) 'syringe-thread-folded t room)
     room))
 
+(defun syringe--thread-line-count (thread)
+  "Return how many lines the text of THREAD has.
+A line that is too long for the frame of the thread counts once, as
+it does for the line numbers of a window."
+  (with-current-buffer (syringe--thread-buffer thread)
+    (count-lines (point-min) (point-max))))
+
+(defun syringe--number-threads (windows)
+  "Number the lines of the threads under the lines that WINDOWS show.
+The numbers are the ones that `syringe-goto-relative-line' takes after
+the dot: they start at 1 under each line of the code, and with several
+threads under one line they go on from one thread to the next.  A
+thread shows them if a window that it is under shows line numbers."
+  (let ((wanted nil))
+    ;; A thread may be under a line of two of WINDOWS: one of the diff
+    ;; and one of a file.  The window that shows line numbers tells.
+    (dolist (window windows)
+      (with-current-buffer (window-buffer window)
+        (let ((shown (and display-line-numbers t)))
+          (dolist (overlay (syringe--thread-overlays))
+            (let ((above 0))
+              (dolist (thread (seq-remove
+                               #'syringe--folded-p
+                               (overlay-get overlay 'syringe-threads)))
+                (let ((lines (syringe--thread-line-count thread))
+                      (known (assq thread wanted)))
+                  (cond ((null known)
+                         (push (list thread shown above lines) wanted))
+                        ((and shown (not (nth 1 known)))
+                         (setcdr known (list shown above lines))))
+                  (setq above (+ above lines)))))))))
+    (pcase-dolist (`(,thread ,shown ,above ,lines) wanted)
+      ;; The width is said outright: Emacs would tell it from the
+      ;; numbers that a window happens to show.
+      (let ((width (and shown
+                        (max 2 (length (number-to-string (+ above lines)))))))
+        (with-current-buffer (syringe--thread-buffer thread)
+          (unless (and (eq display-line-numbers shown)
+                       (eql display-line-numbers-offset above)
+                       (eql display-line-numbers-width width))
+            (setq display-line-numbers shown
+                  display-line-numbers-offset above
+                  display-line-numbers-width width
+                  ;; The numbers take columns from the text.
+                  syringe--rows nil)))))))
+
 (defun syringe--lay-out-threads (window)
   "Draw the room for the threads under the lines of WINDOW's buffer.
 A folded thread gets one line, which shows it.  Any other thread gets
@@ -743,6 +789,7 @@ frame is on the screen: what the minibuffer shows may need the place."
       (cond ((active-minibuffer-window)
              (mapc #'make-frame-invisible syringe--thread-frames))
             (windows
+             (syringe--number-threads windows)
              (mapc #'syringe--lay-out-threads windows)
              (redisplay)
              (syringe--place-thread-frames))
@@ -788,8 +835,9 @@ is its first line."
 A folded thread is unfolded first.  A thread that the window does not
 show all of is scrolled into it.  The cursor goes to the first news
 of the thread that you have not seen, or else to its input line.
-With EDGE `top' it goes to the first line of the thread instead, and
-with EDGE `bottom' to the last."
+With EDGE `top' it goes to the first line of the thread instead, with
+EDGE `bottom' to the last, and with a number to the line of the
+thread that has the number, counted from 1."
   (let ((id (syringe-thread-id thread))
         (window (selected-window)))
     (when (syringe--folded-p thread)
@@ -827,6 +875,7 @@ with EDGE `bottom' to the last."
         ('top nil)
         ;; The line end after the input line is the end of the buffer.
         ('bottom (goto-char (max (point-min) (1- (point-max)))))
+        ((pred integerp) (forward-line (1- edge)))
         (_ (if-let* ((news (text-property-search-forward
                             'syringe-change nil
                             (lambda (_ change)
@@ -1017,6 +1066,101 @@ last line, and from the first line of a thread to the thread above it
 or to the line that the threads are under.  See `syringe-next-line'."
   (interactive)
   (syringe--step-line nil))
+
+;; A relative line number takes the cursor to a line of the code that
+;; is in sight.  The lines of a thread are no lines of the code, so
+;; the code cannot number them.  They have numbers of their own, and a
+;; number in two parts names one of them: the line of the code, a dot,
+;; the line of the thread.
+
+(defun syringe--numbered-line (number)
+  "Return (THREAD . LINE) for line NUMBER of the threads under the current line.
+The lines are counted as `syringe--number-threads' numbers them.
+Return nil if the threads under the line have no such line."
+  (let ((left number))
+    (and (> number 0)
+         (seq-some (lambda (thread)
+                     (let ((lines (syringe--thread-line-count thread)))
+                       (if (<= left lines)
+                           (cons thread left)
+                         (setq left (- left lines))
+                         nil)))
+                   (syringe--unfolded-threads-at-line)))))
+
+(defun syringe--relative-line (text)
+  "Return (LINES . PART) for TEXT, a relative line number as it is typed.
+LINES is the number before the dot, 0 if there is none.  PART is the
+number after the dot, and nil if TEXT has no dot."
+  (unless (string-match (rx bos (* blank)
+                            (group (? (any "+-")) (* digit))
+                            (? "." (group (+ digit)))
+                            (* blank) eos)
+                        text)
+    (user-error "Not a relative line number: %s" text))
+  (let ((lines (match-string 1 text))
+        (part (match-string 2 text)))
+    (unless (or part (string-match-p "[0-9]" lines))
+      (user-error "Not a relative line number: %s" text))
+    (cons (string-to-number lines)
+          (and part (string-to-number part)))))
+
+(defun syringe-goto-relative-line (number)
+  "Go to the line that is NUMBER lines away; it may be a line of a thread.
+NUMBER is read as text.  A plain number moves by so many lines of the
+code, down, or up with a minus sign, as `forward-line' does and as
+the relative line numbers of the window count: the lines of the
+threads on the way do not count.
+
+A number with a dot names a line of a thread.  \"3.2\" is the second
+line of the thread under the line of the code that is three lines
+down, and \".2\" is the second line of the thread under the current
+line.  The lines of a thread are numbered from 1.  With several
+threads under one line the numbers go on from one thread to the next.
+A thread shows these numbers if the window of the code shows line
+numbers.  A folded thread has no lines.
+
+In a thread, the lines of the code are counted from the line that the
+thread is under; the window of the code numbers them so while the
+cursor is in the thread.  So there a plain number leaves the thread
+for the code, and \".2\" goes to the second line of the threads under
+the same line."
+  (interactive "sRelative line number: ")
+  (pcase-let* ((`(,lines . ,part) (syringe--relative-line number))
+               (thread syringe--thread)
+               (window (and thread (frame-parameter nil 'syringe-window)))
+               ;; Where the line of the code starts, and the thread and
+               ;; the line in it.  They are found before anything
+               ;; moves: leaving a draft that nothing was typed for
+               ;; removes it, and the numbers count its line.
+               (`(,position . ,target)
+                (with-current-buffer (if window
+                                         (window-buffer window)
+                                       (current-buffer))
+                  (save-excursion
+                    (when window
+                      (goto-char (window-point window)))
+                    (forward-line lines)
+                    (cons (point)
+                          (and part
+                               (or (syringe--numbered-line part)
+                                   (user-error "No thread there has a line %d"
+                                               part))))))))
+    (if (and thread (eq (car target) thread))
+        (progn
+          (goto-char (point-min))
+          (forward-line (1- (cdr target))))
+      (when window
+        (syringe--leave-thread)
+        (select-window window))
+      (let ((from (point)))
+        (goto-char position)
+        (when target
+          (condition-case err
+              (syringe--enter-thread (car target) (cdr target))
+            ;; The window has no room for the thread.
+            (user-error
+             (goto-char from)
+             (signal (car err) (cdr err)))))))))
 
 (defun syringe--view-starts ()
   "Return where each comment and thread of the view starts, from the top.
