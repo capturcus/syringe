@@ -2487,6 +2487,29 @@ anna  1 day ago  new reply\n  Because.\n> \n"))
       (syringe--arrange-threads)
       (should-not (syringe-test-thread-frame "T2")))))
 
+(ert-deftest syringe-test-thread-frames-header-line ()
+  "A header line of the window does not move the frame of a thread."
+  (syringe-test-with-pull-request
+    (syringe-test-start)
+    (syringe-test-in-code "src/main.rs" 1)
+    ;; As Breadcrumb gives the window of a file one.
+    (setq header-line-format "src > main.rs")
+    (syringe--arrange-threads)
+    (let* ((window (selected-window))
+           (top (nth 1 (window-body-edges window))))
+      (should (= top (1+ (nth 1 (window-edges window)))))
+      ;; Line 10 is still the tenth line of text; the border is under
+      ;; it and the frame under the border.
+      (should (equal (frame-parameter (syringe-test-thread-frame "T1") 'top)
+                     (+ top 11)))
+      ;; The same when the line is out of sight above the window, and
+      ;; the place is told by the line below the thread.
+      (set-window-start window (syringe--line-start 10))
+      (goto-char (syringe--line-start 14))
+      (syringe--arrange-threads)
+      (should (equal (frame-parameter (syringe-test-thread-frame "T1") 'top)
+                     (+ top 1))))))
+
 (ert-deftest syringe-test-thread-range ()
   "A thread about several lines names them."
   (let ((thread (syringe-test-thread

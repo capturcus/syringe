@@ -609,29 +609,38 @@ goes, in columns and lines of the main frame, and how big it is.
 WHOLE is non-nil if the frame shows all of the thread: a thread near
 the bottom of WINDOW gets only the lines that are left there, and
 none if not even one is left."
-  (pcase-let ((`(,left ,top ,right ,bottom) (window-body-edges window))
-              (wanted nil))
+  (pcase-let* ((`(,left ,top ,right ,bottom) (window-body-edges window))
+               ;; How many lines WINDOW has above its text: a header
+               ;; line, a tab line.  Emacs says where a position is on
+               ;; the screen counted from the top of the window, and
+               ;; they are in that count.
+               (over (- top (nth 1 (window-edges window))))
+               (wanted nil))
     (with-current-buffer (window-buffer window)
       (dolist (overlay (syringe--thread-overlays))
         (let* ((room (overlay-get overlay 'after-string))
                (below (pos-visible-in-window-p (overlay-end overlay) window t))
                (line (pos-visible-in-window-p (overlay-start overlay) window
                                               t))
-               ;; The first line of the room, counted from the top of
-               ;; the window.  It is told by the line above the room.
-               ;; The line below tells it only if that line is out of
-               ;; sight: when the room runs out of the window, Emacs
-               ;; says that the line below is on the last line.
-               (row (cond (line (+ (nth 1 line)
-                                   (max 1 (count-screen-lines
-                                           (overlay-start overlay)
-                                           (save-excursion
-                                             (goto-char (overlay-start overlay))
-                                             (pos-eol))
-                                           nil window))))
+               ;; The first line of the room, counted from the first
+               ;; line of text of the window.  It is told by the line
+               ;; above the room.  The line below tells it only if that
+               ;; line is out of sight: when the room runs out of the
+               ;; window, Emacs says that the line below is on the last
+               ;; line.
+               (row (cond (line (- (+ (nth 1 line)
+                                      (max 1 (count-screen-lines
+                                              (overlay-start overlay)
+                                              (save-excursion
+                                                (goto-char
+                                                 (overlay-start overlay))
+                                                (pos-eol))
+                                              nil window)))
+                                   over))
                           (below (- (nth 1 below)
                                     (seq-count (lambda (char) (eq char ?\n))
-                                               room))))))
+                                               room)
+                                    over)))))
           (when row
             (dolist (thread (overlay-get overlay 'syringe-threads))
               (if (syringe--folded-p thread)
