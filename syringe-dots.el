@@ -614,6 +614,13 @@ review is typed, go to the summary instead of any conversation."
                 (syringe--conversation-at-line)
                 (user-error "No conversation is open here")))))))
 
+(defun syringe--pin (conversation)
+  "Pin CONVERSATION, show it in the popup and say that it is pinned.
+If another conversation was pinned, it is not any more."
+  (setq syringe--pinned conversation)
+  (syringe--popup-show conversation)
+  (message "Pinned: %s" (syringe-conversation-title conversation)))
+
 (defun syringe-pin-conversation ()
   "Pin the conversation that is open, or unpin the one that is pinned.
 A pinned conversation stays on the screen wherever the cursor goes,
@@ -632,9 +639,7 @@ its dot."
                   (buffer-local-value 'syringe--conversation (current-buffer))
                 (syringe--conversation-at-line))))
     (cond ((and here (not (eq here syringe--pinned)))
-           (setq syringe--pinned here)
-           (syringe--popup-show here)
-           (message "Pinned: %s" (syringe-conversation-title here)))
+           (syringe--pin here))
           (syringe--pinned
            (syringe--unpin)
            (setq syringe--followed nil)
