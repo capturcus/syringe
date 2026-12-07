@@ -54,8 +54,10 @@
 ;; A review can show the pull request on GitHub that its commit belongs
 ;; to.  That needs the GitHub CLI, gh, signed in.  A review thread sits
 ;; under its line, in the diff and in the live code, in a small window
-;; of its own.  The cursor skips the window; `syringe-open-thread' takes
-;; it in and back.  In there you read the comments, type a reply on the
+;; of its own.  The keys that move the cursor up and down a line take it
+;; through a thread that is not folded, line by line;
+;; `syringe-open-thread' takes it straight in, to the first news, and
+;; back.  In there you read the comments, type a reply on the
 ;; input line and save it with C-c C-c, and put dots on comments to ask
 ;; the robot about them.  What you save is a pending comment: GitHub
 ;; keeps it in your pending review, which only you see, until

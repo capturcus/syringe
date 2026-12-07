@@ -82,8 +82,11 @@ the pull request through `gh` and shows it:
   pull request.  In the view, a line of `=` signs stands before every
   comment and every thread.
 - Every review thread sits under its line, in the diff and in the live
-  code, in a small window with a border.  The cursor skips these
-  windows; `syringe-open-thread` goes in and comes back.
+  code, in a small window with a border.  The keys that move the
+  cursor up and down a line take it through a thread that is not
+  folded, line by line, as if the thread were lines of the file.
+  `syringe-open-thread` goes straight in, to the first news, and comes
+  back.
 - A resolved thread that you have seen is folded into one line, on a
   grey background.
 - A comment is shown as it was written, but without its HTML: an image

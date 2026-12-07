@@ -2649,6 +2649,76 @@ alt=\"High severity\" width=\"62\"></picture> [Pin it](https://example.com/1)\n\
       (syringe-open-thread)
       (should (= (funcall row) 18)))))
 
+(ert-deftest syringe-test-lines-through-threads ()
+  "The keys that move up and down a line take the cursor through the threads."
+  (syringe-test-with-pull-request
+    ;; A second thread under line 10.
+    (plist-put syringe-test-pull :threads
+               (append (plist-get syringe-test-pull :threads)
+                       (list (syringe-test-thread
+                              "T5" 10 (syringe-test-line 10 "CHANGED ten")
+                              (list (syringe-test-comment "C6" "bob" "Too."))))))
+    (syringe-test-start)
+    (syringe-test-in-code "src/main.rs" 9)
+    (should (eq (command-remapping 'next-line) 'syringe-next-line))
+    (should (eq (command-remapping 'previous-line) 'syringe-previous-line))
+    (let* ((unseen (length (syringe--unseen)))
+           (where (lambda ()
+                    (if syringe--thread
+                        (list (syringe-thread-id syringe--thread)
+                              (line-number-at-pos))
+                      (line-number-at-pos nil t))))
+           (steps (lambda (count command)
+                    (let ((places nil))
+                      (dotimes (_ count)
+                        (funcall command)
+                        ;; What follows every command of a key.
+                        (run-hooks 'post-command-hook)
+                        (setq last-command this-command)
+                        (push (funcall where) places))
+                      (nreverse places)))))
+      ;; Down from line 9: line 10, the five lines of the first thread
+      ;; under it, the three of the second, line 11.
+      (move-to-column 8)
+      (setq last-command nil)
+      (should (equal (funcall steps 10 #'syringe-next-line)
+                     '(10 ("T1" 1) ("T1" 2) ("T1" 3) ("T1" 4) ("T1" 5)
+                          ("T5" 1) ("T5" 2) ("T5" 3) 11)))
+      (should (eq (selected-frame) (syringe--main-frame)))
+      ;; The cursor has kept to its column, past the short lines too.
+      (should (= (current-column) 8))
+      ;; What it has come to in the threads is seen: two comments of
+      ;; the first thread, and the one of the second.
+      (should (= (length (syringe--unseen)) (- unseen 3)))
+      ;; Up, the same way back.
+      (should (equal (funcall steps 10 #'syringe-previous-line)
+                     '(("T5" 3) ("T5" 2) ("T5" 1)
+                       ("T1" 5) ("T1" 4) ("T1" 3) ("T1" 2) ("T1" 1) 10 9)))
+      (should (eq (selected-frame) (syringe--main-frame)))
+      (should (= (current-column) 8))
+      ;; In the code the keys of a thread are what they were: the mode
+      ;; of the thread has them, not the file.
+      (should (eq (command-remapping 'next-line) 'syringe-next-line))
+      ;; With a number the cursor moves as it did before: it does not
+      ;; go into a thread.
+      (let ((current-prefix-arg 2))
+        (syringe-next-line))
+      (should (equal (funcall where) 11))
+      ;; A folded thread is passed over.
+      (goto-char (syringe--line-start 9))
+      (syringe-fold-thread)
+      (setq last-command nil)
+      (should (equal (funcall steps 4 #'syringe-next-line)
+                     '(("T5" 1) ("T5" 2) ("T5" 3) 11)))
+      (should (equal (funcall steps 2 #'syringe-previous-line)
+                     '(("T5" 3) ("T5" 2))))
+      (should (equal (funcall steps 2 #'syringe-previous-line)
+                     '(("T5" 1) 10))))
+    ;; Without a pull request the keys are what they were.
+    (syringe-choose-pull-request nil)
+    (should-not syringe-thread-lines-mode)
+    (should-not (command-remapping 'next-line))))
+
 (ert-deftest syringe-test-typing-in-thread ()
   "The cursor stays in a thread while its frame grows with what is typed."
   (syringe-test-with-pull-request

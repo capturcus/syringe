@@ -39,7 +39,9 @@ On the text that you type, these keys do what they do everywhere."
   "g" #'syringe-github-refresh)
 
 (defvar-keymap syringe-github-mode-map
-  "C-c C-c" #'syringe-github-save)
+  "C-c C-c" #'syringe-github-save
+  "<remap> <next-line>" #'syringe-next-line
+  "<remap> <previous-line>" #'syringe-previous-line)
 
 (define-derived-mode syringe-github-mode nil "Syringe-GitHub"
   "Major mode for what GitHub says about a pull request.
@@ -463,6 +465,18 @@ line that names the file."
                                                          (syringe--lines))))
                (syringe--line-start index))))))
 
+(defvar-keymap syringe-thread-lines-mode-map
+  "<remap> <next-line>" #'syringe-next-line
+  "<remap> <previous-line>" #'syringe-previous-line)
+
+(define-minor-mode syringe-thread-lines-mode
+  "Minor mode of a buffer that has threads of a pull request under its lines.
+In it the keys that move the cursor up and down by a line take it
+through the threads; see `syringe-next-line'.  Syringe turns this
+mode on and off by itself, as threads come under the lines of a
+buffer and go."
+  :lighter nil)
+
 (defun syringe--put-threads ()
   "Put the threads of the pull request under their lines in this buffer.
 The current buffer is the diff or visits a file of the review."
@@ -478,7 +492,10 @@ The current buffer is the diff or visits a file of the review."
           (overlay-put overlay 'evaporate t)
           (overlay-put overlay 'syringe-threads
                        (append (overlay-get overlay 'syringe-threads)
-                               (list thread))))))))
+                               (list thread)))))))
+  (let ((threads (and (syringe--thread-overlays) t)))
+    (unless (eq threads syringe-thread-lines-mode)
+      (syringe-thread-lines-mode (if threads 1 -1)))))
 
 (defun syringe--put-all-threads ()
   "Put the threads under their lines in the diff and in every open file."
@@ -766,11 +783,13 @@ is its first line."
                     (point)))
       (set-window-start window start))))
 
-(defun syringe--enter-thread (thread)
+(defun syringe--enter-thread (thread &optional edge)
   "Put the cursor into the frame of THREAD, which is under the current line.
 A folded thread is unfolded first.  A thread that the window does not
 show all of is scrolled into it.  The cursor goes to the first news
-of the thread that you have not seen, or else to its input line."
+of the thread that you have not seen, or else to its input line.
+With EDGE `top' it goes to the first line of the thread instead, and
+with EDGE `bottom' to the last."
   (let ((id (syringe-thread-id thread))
         (window (selected-window)))
     (when (syringe--folded-p thread)
@@ -804,12 +823,16 @@ of the thread that you have not seen, or else to its input line."
       (select-frame-set-input-focus frame)
       (select-window (frame-root-window frame))
       (goto-char (point-min))
-      (if-let* ((news (text-property-search-forward
-                       'syringe-change nil
-                       (lambda (_ change)
-                         (and change (not (plist-get change :seen)))))))
-          (goto-char (prop-match-beginning news))
-        (syringe--go-to-input thread))
+      (pcase edge
+        ('top nil)
+        ;; The line end after the input line is the end of the buffer.
+        ('bottom (goto-char (max (point-min) (1- (point-max)))))
+        (_ (if-let* ((news (text-property-search-forward
+                            'syringe-change nil
+                            (lambda (_ change)
+                              (and change (not (plist-get change :seen)))))))
+               (goto-char (prop-match-beginning news))
+             (syringe--go-to-input thread))))
       (syringe--see-at-point))))
 
 (defun syringe--leave-thread ()
@@ -844,6 +867,156 @@ from there.  In a thread, go back to the line that it is under."
          (syringe--enter-thread
           (or (car (syringe--threads-at-line))
               (user-error "There is no thread under this line"))))))
+
+;; The room of a thread is only drawn, so a move by a line goes from
+;; the line above it to the line below it.  The next commands stand in
+;; for `next-line' and `previous-line' and take the cursor through the
+;; frame that is over the room, as if the thread were lines of the
+;; buffer.
+
+(defun syringe--unfolded-threads-at-line ()
+  "Return the threads under the current line that are not folded."
+  (seq-remove #'syringe--folded-p (syringe--threads-at-line)))
+
+(defun syringe--goal-column ()
+  "Return the column that the cursor keeps to while it moves up and down.
+It is counted in the line as the window shows it.  A run of moves up
+and down keeps to the column that it started in, as with `next-line',
+also over the edge of a thread."
+  (unless (memq last-command '(next-line previous-line))
+    (let ((column (- (current-column)
+                     (save-excursion
+                       (vertical-motion 0)
+                       (current-column)))))
+      (setq temporary-goal-column (if line-move-visual
+                                      (cons (float column) (window-hscroll))
+                                    column))))
+  (truncate (if (consp temporary-goal-column)
+                (car temporary-goal-column)
+              temporary-goal-column)))
+
+(defun syringe--to-column (column)
+  "Move point to COLUMN of the line that it is on, as the window shows the line."
+  (vertical-motion 0)
+  (move-to-column (+ (current-column) column)))
+
+(defun syringe--at-thread-edge-p (down)
+  "Return non-nil if point is on the last line of this thread, as it is drawn.
+With DOWN nil, return non-nil if it is on the first one."
+  (save-excursion
+    (if down
+        ;; The line end after the input line is the end of the buffer.
+        (or (zerop (vertical-motion 1)) (eobp))
+      (zerop (vertical-motion -1)))))
+
+(defun syringe--step-into (threads edge column)
+  "Put the cursor into the first of THREADS that the window has room for.
+THREADS are under the current line.  The cursor goes to the first
+line of the thread if EDGE is `top' and to the last if it is `bottom',
+and there to COLUMN.  Return non-nil if it has gone into a thread."
+  (seq-some (lambda (thread)
+              (condition-case nil
+                  (progn
+                    (syringe--enter-thread thread edge)
+                    (syringe--to-column column)
+                    t)
+                (user-error nil)))
+            threads))
+
+(defun syringe--step-out-of-thread (down column)
+  "Take the cursor out of this thread: past its last line, or its first.
+DOWN non-nil means past the last one.  The cursor goes into the next
+thread under the same line that is not folded, or into the one
+before.  If there is none it goes into the code, to COLUMN of the
+line below the threads or of the line that they are under."
+  (let* ((thread syringe--thread)
+         (window (frame-parameter (selected-frame) 'syringe-window))
+         ;; This comes first: leaving a draft that nothing was typed
+         ;; for removes it.
+         (beside (with-current-buffer (window-buffer window)
+                   (save-excursion
+                     (goto-char (window-point window))
+                     (syringe--unfolded-threads-at-line))))
+         (rest (cdr (memq thread (if down beside (reverse beside))))))
+    (syringe--leave-thread)
+    (unless (syringe--step-into rest (if down 'top 'bottom) column)
+      (if down
+          (forward-line 1)
+        (end-of-line))
+      (syringe--to-column column))))
+
+(defun syringe--step-over-edge (down)
+  "Take the cursor over the edge of a thread, one line DOWN or up.
+That is from the code into a thread, from a thread into another one
+under the same line, or from a thread into the code.  Return nil,
+and do nothing, if the next line in that direction is no such edge."
+  (cond
+   (syringe--thread
+    (when (syringe--at-thread-edge-p down)
+      (syringe--step-out-of-thread down (syringe--goal-column))
+      t))
+   ;; The view has its threads in its text.
+   ((derived-mode-p 'syringe-github-mode) nil)
+   (down
+    (when-let* (((let ((end (pos-eol)))
+                   ;; On the last line that the screen shows of this one.
+                   (save-excursion
+                     (or (zerop (vertical-motion 1)) (> (point) end)))))
+                (threads (syringe--unfolded-threads-at-line)))
+      (syringe--step-into threads 'top (syringe--goal-column))))
+   (t
+    (when-let* (((let ((start (pos-bol)))
+                   ;; On the first line that the screen shows of this one.
+                   (save-excursion
+                     (vertical-motion 0)
+                     (= (point) start))))
+                (threads (save-excursion
+                           (and (zerop (forward-line -1))
+                                (syringe--unfolded-threads-at-line)))))
+      (let ((column (syringe--goal-column))
+            (from (point)))
+        ;; While the cursor is in a thread, point stays on the line
+        ;; that the thread is under.
+        (forward-line -1)
+        (end-of-line)
+        (syringe--to-column column)
+        (or (syringe--step-into (reverse threads) 'bottom column)
+            (progn
+              (goto-char from)
+              nil)))))))
+
+(defun syringe--step-line (down)
+  "Move the cursor one line DOWN or up, through the threads on the way.
+See `syringe-next-line'."
+  ;; The next move up or down keeps to the column of this one.
+  (setq this-command (if down 'next-line 'previous-line))
+  (unless (and (not current-prefix-arg)
+               (not this-command-keys-shift-translated)
+               (not (region-active-p))
+               (syringe--step-over-edge down))
+    (call-interactively this-command)))
+
+(defun syringe-next-line ()
+  "Move the cursor down one line, through the threads of the pull request.
+This stands in for `next-line', on the keys of that command, in a
+buffer with threads under its lines and in a thread.  From the line
+that a thread is under, the cursor goes into the thread, to its first
+line.  From the last line of a thread it goes into the next thread
+under the same line, or else to the code below.  A folded thread is
+passed over.
+
+With a prefix argument, and while the region is active, the cursor
+moves as `next-line' moves it: it does not go into a thread."
+  (interactive)
+  (syringe--step-line t))
+
+(defun syringe-previous-line ()
+  "Move the cursor up one line, through the threads of the pull request.
+From the line below a thread the cursor goes into the thread, to its
+last line, and from the first line of a thread to the thread above it
+or to the line that the threads are under.  See `syringe-next-line'."
+  (interactive)
+  (syringe--step-line nil))
 
 (defun syringe--view-starts ()
   "Return where each comment and thread of the view starts, from the top.
@@ -975,7 +1148,9 @@ is lost."
   (setq syringe--thread-frames nil)
   (dolist (buffer (buffer-list))
     (with-current-buffer buffer
-      (mapc #'delete-overlay (syringe--thread-overlays))))
+      (mapc #'delete-overlay (syringe--thread-overlays))
+      (when syringe-thread-lines-mode
+        (syringe-thread-lines-mode -1))))
   (syringe--show-status))
 
 (provide 'syringe-threads)
