@@ -2339,7 +2339,22 @@ See `syringe-test-call-with-pull-request'."
       (goto-char (point-min))
       (search-forward "Pull request")
       (syringe-diff-visit)
-      (should (equal (buffer-name) syringe--view-buffer)))))
+      (should (equal (buffer-name) syringe--view-buffer)))
+    ;; RET on the message of the commit, which is above the line, shows
+    ;; the pull request too.
+    (dolist (text '("commit " "Why the second commit."))
+      (syringe--show-diff-buffer)
+      (goto-char (point-min))
+      (search-forward text)
+      (syringe-diff-visit)
+      (should (equal (buffer-name) syringe--view-buffer)))
+    ;; Without a pull request it goes to the code of the first change,
+    ;; as on any line of the diff that is not in a hunk.
+    (syringe--show-diff-buffer)
+    (syringe-choose-pull-request nil)
+    (goto-char (point-min))
+    (syringe-diff-visit)
+    (should (file-equal-p buffer-file-name (syringe-test-path "notes.txt")))))
 
 (ert-deftest syringe-test-pull-request-chosen ()
   "The pull request is remembered for the repository, and can be turned off."

@@ -78,8 +78,9 @@ the pull request through `gh` and shows it:
 
 - One gold line above the diff has its title and says how many changes
   you have not seen and how many of your comments are pending.  RET on
-  it opens the view of the whole pull request.  In the view, a line of
-  `=` signs stands before every comment and every thread.
+  it, or on the commit messages above it, opens the view of the whole
+  pull request.  In the view, a line of `=` signs stands before every
+  comment and every thread.
 - Every review thread sits under its line, in the diff and in the live
   code, in a small window with a border.  The cursor skips these
   windows; `syringe-open-thread` goes in and comes back.

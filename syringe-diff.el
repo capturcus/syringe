@@ -187,13 +187,21 @@ is only in the diff is lost when the diff does not have the line."
             (syringe--make-dot conversation buffer position))))
       (syringe--sync))))
 
+(defun syringe--at-pull-request-p ()
+  "Return non-nil if point is on the line about the pull request or above it.
+Above that line are the messages of the commits.  Return nil if the
+diff has no such line, which is when the review has no pull request."
+  (when-let* ((status (text-property-any (point-min) (point-max)
+                                         'syringe-status t)))
+    (<= (pos-bol) status)))
+
 (defun syringe-diff-visit ()
   "Show the live code for the diff line at point in the code window.
 The line is found by its text, so this still works after the file
-has been edited.  On the line about the pull request, show the pull
-request instead."
+has been edited.  On the line about the pull request, and on the
+messages of the commits above it, show the pull request instead."
   (interactive)
-  (if (get-text-property (pos-bol) 'syringe-status)
+  (if (syringe--at-pull-request-p)
       (syringe-pull-request)
     (pcase-let* ((removed (save-excursion (beginning-of-line)
                                           (looking-at "-")))
@@ -214,7 +222,9 @@ request instead."
 
 (define-derived-mode syringe-diff-mode diff-mode "Syringe-Diff"
   "Major mode for the diff under review.
-RET goes to the live code for the line at point."
+RET goes to the live code for the line at point.  On the messages of
+the commits and the line about the pull request, it goes to the pull
+request."
   (setq buffer-read-only t
         diff-mode-read-only t
         mode-line-process '(:eval (syringe--session-indicator)))
