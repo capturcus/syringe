@@ -218,6 +218,16 @@ stands in were not there."
                            append (list (if (integerp value) "-F" "-f")
                                         (format "%s=%s" name value))))))))
 
+(defun syringe-github--made (answer what why)
+  "Return ANSWER, what GitHub answered to a change, if the change was made.
+GitHub does not call every change that it does not make a failure.
+It may answer as if all were well, with nothing where the thing that
+it was to make or to change would be.  WHAT is the name of that thing
+in ANSWER.  If it is empty, signal an error that says WHY."
+  (if (alist-get what answer)
+      answer
+    (error "GitHub refused: %s" why)))
+
 (defun syringe--hunk-lines (hunk side)
   "Return the lines that SIDE of the diff has in HUNK, the last one first.
 HUNK is a part of a diff as GitHub keeps it with a thread.  SIDE is
@@ -356,46 +366,63 @@ failure."
 (defun syringe-github-start-review (directory pull)
   "Start a pending review of the pull request PULL; return its name.
 PULL is GitHub's name for the pull request."
-  (let-alist (syringe-github--change
-              directory
-              "addPullRequestReview(input:{pullRequestId:$pull}){\
+  (let-alist (syringe-github--made
+              (syringe-github--change
+               directory
+               "addPullRequestReview(input:{pullRequestId:$pull}){\
 pullRequestReview{id}}"
-              :pull "ID!" pull)
+               :pull "ID!" pull)
+              'pullRequestReview "it started no review")
     .pullRequestReview.id))
 
 (defun syringe-github-add-thread (directory review path line side text)
   "Start a thread with the comment TEXT in the pending review REVIEW.
 The thread is about LINE of PATH on SIDE of the diff, `left' or
-`right', or about the whole file if LINE is nil."
-  (syringe-github--change
-   directory
-   "addPullRequestReviewThread(input:{pullRequestReviewId:$review,\
+`right', or about the whole file if LINE is nil.  Signal an error if
+GitHub starts no thread."
+  (syringe-github--made
+   (syringe-github--change
+    directory
+    "addPullRequestReviewThread(input:{pullRequestReviewId:$review,\
 path:$path,line:$line,side:$side,subjectType:$type,body:$text}){thread{id}}"
-   :review "ID!" review
-   :path "String!" path
-   :line "Int" line
-   :side "DiffSide" (and line (upcase (symbol-name side)))
-   :type "PullRequestReviewThreadSubjectType" (if line "LINE" "FILE")
-   :text "String!" text))
+    :review "ID!" review
+    :path "String!" path
+    :line "Int" line
+    :side "DiffSide" (and line (upcase (symbol-name side)))
+    :type "PullRequestReviewThreadSubjectType" (if line "LINE" "FILE")
+    :text "String!" text)
+   ;; This is what GitHub answers for a line of a changed file that is
+   ;; too far from a change, and for a file that is not changed.
+   'thread
+   (if line
+       "it takes a comment only on a line that the changes of the pull \
+request show"
+     "the pull request does not change this file")))
 
 (defun syringe-github-reply (directory review thread text)
-  "Add the comment TEXT to THREAD, as a part of the pending review REVIEW."
-  (syringe-github--change
-   directory
-   "addPullRequestReviewThreadReply(input:{pullRequestReviewId:$review,\
+  "Add the comment TEXT to THREAD, as a part of the pending review REVIEW.
+Signal an error if GitHub adds no comment."
+  (syringe-github--made
+   (syringe-github--change
+    directory
+    "addPullRequestReviewThreadReply(input:{pullRequestReviewId:$review,\
 pullRequestReviewThreadId:$thread,body:$text}){comment{id}}"
-   :review "ID!" review
-   :thread "ID!" thread
-   :text "String!" text))
+    :review "ID!" review
+    :thread "ID!" thread
+    :text "String!" text)
+   'comment "it added no reply to the thread"))
 
 (defun syringe-github-edit (directory comment text)
-  "Give COMMENT, a comment of a review thread, the new text TEXT."
-  (syringe-github--change
-   directory
-   "updatePullRequestReviewComment(input:{pullRequestReviewCommentId:$comment,\
+  "Give COMMENT, a comment of a review thread, the new text TEXT.
+Signal an error if GitHub does not change the comment."
+  (syringe-github--made
+   (syringe-github--change
+    directory
+    "updatePullRequestReviewComment(input:{pullRequestReviewCommentId:$comment,\
 body:$text}){pullRequestReviewComment{id}}"
-   :comment "ID!" comment
-   :text "String!" text))
+    :comment "ID!" comment
+    :text "String!" text)
+   'pullRequestReviewComment "it did not change the comment"))
 
 (defun syringe-github-delete (directory comment)
   "Delete COMMENT, a comment of a review thread."
@@ -420,21 +447,23 @@ are no pending comments, and a review is made that has only the
 verdict and the summary."
   (let ((event (upcase (string-replace "-" "_" (symbol-name verdict))))
         (summary (and (not (string-empty-p summary)) summary)))
-    (if review
-        (syringe-github--change
-         directory
-         "submitPullRequestReview(input:{pullRequestReviewId:$review,\
+    (syringe-github--made
+     (if review
+         (syringe-github--change
+          directory
+          "submitPullRequestReview(input:{pullRequestReviewId:$review,\
 event:$event,body:$summary}){pullRequestReview{id}}"
-         :review "ID!" review
-         :event "PullRequestReviewEvent!" event
-         :summary "String" summary)
-      (syringe-github--change
-       directory
-       "addPullRequestReview(input:{pullRequestId:$pull,event:$event,\
+          :review "ID!" review
+          :event "PullRequestReviewEvent!" event
+          :summary "String" summary)
+       (syringe-github--change
+        directory
+        "addPullRequestReview(input:{pullRequestId:$pull,event:$event,\
 body:$summary}){pullRequestReview{id}}"
-       :pull "ID!" pull
-       :event "PullRequestReviewEvent!" event
-       :summary "String" summary))))
+        :pull "ID!" pull
+        :event "PullRequestReviewEvent!" event
+        :summary "String" summary))
+     'pullRequestReview "it submitted no review")))
 
 (provide 'syringe-gh)
 ;;; syringe-gh.el ends here

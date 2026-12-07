@@ -2056,6 +2056,8 @@ endCursor} nodes{id author{login} body state submittedAt url}}}}}"))))))
 printf '%s\\n' \"$@\" > arguments
 case \"$*\" in
   *resolveReviewThread*) echo '{\"errors\":[]}'; echo 'gh: no such thread' >&2; exit 1;;
+  *'addPullRequestReviewThread(input'*) echo '{\"data\":{\"addPullRequestReviewThread\":{\"thread\":null}}}';;
+  *submitPullRequestReview*) echo '{\"data\":{\"submitPullRequestReview\":{\"pullRequestReview\":{\"id\":\"R\"}}}}';;
   *) echo '{\"data\":{\"addPullRequestReviewThreadReply\":{\"comment\":{\"id\":\"C9\"}}}}';;
 esac
 "
@@ -2088,7 +2090,20 @@ event:$event,body:$summary}){pullRequestReview{id}}}"
                        "-f" "review=R" "-f" "event=REQUEST_CHANGES")))
       (should (equal (cadr (should-error
                             (syringe-github-resolve directory "T" t)))
-                     "GitHub refused: no such thread")))))
+                     "GitHub refused: no such thread"))
+      ;; For a line that it takes no comment on, GitHub does not fail.
+      ;; It answers that it made no thread.  That is an error all the
+      ;; same: the comment would count as saved, and its text be lost.
+      (should (equal (cadr (should-error
+                            (syringe-github-add-thread
+                             directory "R" "src/main.rs" 3 'right "Kept?")))
+                     "GitHub refused: it takes a comment only on a line \
+that the changes of the pull request show"))
+      (should (equal (cadr (should-error
+                            (syringe-github-add-thread
+                             directory "R" "src/main.rs" nil nil "Kept?")))
+                     "GitHub refused: the pull request does not change \
+this file")))))
 
 ;;;; GitHub
 
@@ -2824,10 +2839,14 @@ alt=\"High severity\" width=\"62\"></picture> [Pin it](https://example.com/1)\n\
                               (kill-whole-line)))
     (goto-char (syringe--line-start 28))
     (syringe-add-comment)
-    (insert "Why?")
+    ;; A comment of several lines is saved whole, also from a line
+    ;; in the middle of it.
+    (insert "Why?\n\nAnd why so?")
+    (forward-line -1)
     (syringe-github-save)
     (should (equal (car syringe-test-wrote)
-                   '(add-thread "REVIEW" "src/main.rs" 30 right "Why?")))
+                   '(add-thread "REVIEW" "src/main.rs" 30 right
+                                "Why?\n\nAnd why so?")))
     (should-not syringe--drafts)
     (should (eq (selected-frame) (syringe--main-frame)))
     (should (equal (syringe-test-threads (syringe-test-main))
