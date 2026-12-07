@@ -1585,9 +1585,19 @@ code: it was deleted or rewritten.")))
     (should (equal (button-label (button-at (point))) "src/main.rs:10"))
     (syringe-previous-link)
     (should (equal (button-label (button-at (point))) "notes.txt:2"))
-    ;; A link leads out of the popup, which then closes.
+    ;; A link leads out of the popup, which then closes.  The keyboard
+    ;; is sent after the cursor: a terminal has one for all its frames,
+    ;; but a window system would leave it with the popup.
     (should (syringe--in-popup-p))
-    (push-button)
+    (let* ((main (frame-parent))
+           (sent nil)
+           (send (symbol-function 'select-frame-set-input-focus)))
+      (cl-letf (((symbol-function 'select-frame-set-input-focus)
+                 (lambda (frame &rest rest)
+                   (push frame sent)
+                   (apply send frame rest))))
+        (push-button))
+      (should (equal sent (list main))))
     (should (file-equal-p buffer-file-name (syringe-test-path "notes.txt")))
     (should (= (line-number-at-pos) 2))
     (should (eq (syringe--window-role (selected-window)) 'code))

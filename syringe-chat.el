@@ -159,6 +159,11 @@ the name of a file without a line is a link too, to the file."
   "Go to LINE of FILE in the code window.
 With LINE nil, go to FILE, where the cursor last was in it."
   (let ((buffer (find-file-noselect file)))
+    ;; From the popup or the frame of a thread.  A window system leaves
+    ;; the keyboard in the frame that has it until it is told to move
+    ;; it, and the next key would bring the cursor back there.
+    (when (frame-parent)
+      (select-frame-set-input-focus (frame-parent)))
     (syringe--show-code buffer
                         (with-current-buffer buffer
                           (if line (syringe--line-start (1- line)) (point)))
