@@ -2824,7 +2824,7 @@ alt=\"High severity\" width=\"62\"></picture> [Pin it](https://example.com/1)\n\
   "A new comment starts a thread under its line, on GitHub once it is saved."
   (syringe-test-with-pull-request
     (syringe-test-start)
-    (syringe-test-in-code "src/main.rs" 30)
+    (syringe-test-in-code "src/main.rs" 12)
     ;; A thread that is left with nothing typed is given up.
     (syringe-add-comment)
     (should (equal (syringe-test-text) "> \n"))
@@ -2833,11 +2833,11 @@ alt=\"High severity\" width=\"62\"></picture> [Pin it](https://example.com/1)\n\
     (should (equal (syringe-test-threads (syringe-test-main))
                    '((10 "T1") (20 "T2"))))
     ;; GitHub counts the line in the newest commit: there the file has
-    ;; a line more above line 30 than the file has here.
+    ;; a line more above line 12 than the file has here.
     (syringe-test-edit-main (lambda ()
                               (goto-char (point-min))
                               (kill-whole-line)))
-    (goto-char (syringe--line-start 28))
+    (goto-char (syringe--line-start 10))
     (syringe-add-comment)
     ;; A comment of several lines is saved whole, also from a line
     ;; in the middle of it.
@@ -2845,12 +2845,12 @@ alt=\"High severity\" width=\"62\"></picture> [Pin it](https://example.com/1)\n\
     (forward-line -1)
     (syringe-github-save)
     (should (equal (car syringe-test-wrote)
-                   '(add-thread "REVIEW" "src/main.rs" 30 right
+                   '(add-thread "REVIEW" "src/main.rs" 12 right
                                 "Why?\n\nAnd why so?")))
     (should-not syringe--drafts)
     (should (eq (selected-frame) (syringe--main-frame)))
     (should (equal (syringe-test-threads (syringe-test-main))
-                   '((9 "T1") (19 "T2") (29 "T-NEW1"))))
+                   '((9 "T1") (11 "T-NEW1") (19 "T2"))))
     ;; A removed line is counted in the code that the pull request
     ;; started from.
     (syringe-test-in-diff (concat "-" (syringe-test-line 40)))
@@ -2878,12 +2878,33 @@ alt=\"High severity\" width=\"62\"></picture> [Pin it](https://example.com/1)\n\
                                                 :type 'user-error))))
     (should-not syringe--drafts)
     (should-not (assq 'add-thread syringe-test-wrote))
-    ;; A line that is committed can still take one.
+    ;; GitHub takes no comment on a line that the changes of the pull
+    ;; request do not show: they show lines 7 to 13 and 37 to 42.  That
+    ;; is asked about before anything is typed, and without a yes no
+    ;; comment is started.
     (goto-char (syringe--line-start 19))
+    (setq syringe-test-yes nil)
     (syringe-add-comment)
+    (should (string-match-p "do not show it.*Comment on the whole file instead"
+                            (car syringe-test-asked)))
+    (should-not syringe--drafts)
+    (should (eq (selected-frame) (syringe--main-frame)))
+    ;; With a yes the comment is one on the whole file.  It is typed
+    ;; under the line all the same, and saved without another question.
+    (setq syringe-test-yes t)
+    (syringe-add-comment)
+    (should (equal (syringe-test-text) "about the whole file\n> \n"))
     (insert "Twenty.")
-    ;; GitHub may still refuse the line.  The text stays, and the
-    ;; comment can go on the whole file.
+    (syringe-github-save)
+    (should (equal (car syringe-test-wrote)
+                   '(add-thread "REVIEW" "src/main.rs" nil nil "Twenty.")))
+    (should (= (length syringe-test-asked) 2))
+    ;; GitHub may still refuse a line that the changes show here.  The
+    ;; text stays, and the comment can go on the whole file.
+    (syringe-test-in-code "src/main.rs" 12)
+    (syringe-add-comment)
+    (should (= (length syringe-test-asked) 2))
+    (insert "Twelve.")
     (setq syringe-test-refuse "the line must be part of the diff"
           syringe-test-yes nil)
     (should (equal (cadr (should-error (syringe-github-save)))
@@ -2891,11 +2912,16 @@ alt=\"High severity\" width=\"62\"></picture> [Pin it](https://example.com/1)\n\
     (should (string-match-p "the line must be part of the diff.*\
 Comment on the whole file instead"
                             (car syringe-test-asked)))
-    (should (equal (syringe-test-text) "> Twenty.\n"))
+    (should (equal (syringe-test-text) "> Twelve.\n"))
     (setq syringe-test-yes t)
     (syringe-github-save)
     (should (equal (car syringe-test-wrote)
-                   '(add-thread "REVIEW" "src/main.rs" nil nil "Twenty.")))
+                   '(add-thread "REVIEW" "src/main.rs" nil nil "Twelve.")))
+    ;; A file that the pull request does not change takes no comment.
+    (syringe-test-in-code ".gitignore" 1)
+    (should (string-match-p "the pull request does not change it"
+                            (cadr (should-error (syringe-add-comment)
+                                                :type 'user-error))))
     ;; A review of what is not committed takes no comments at all.
     (syringe-start syringe-test-root)
     (syringe-test-in-code "src/main.rs" 20)

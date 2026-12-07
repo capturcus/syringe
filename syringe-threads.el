@@ -223,6 +223,8 @@ text for this thread is put after its prompt again."
                            (syringe-thread-start thread)
                            (syringe-thread-line thread))
                nil))
+    (when (syringe-thread-whole thread)
+      (funcall say "about the whole file" nil))
     (cond ((syringe-thread-resolved thread)
            (funcall say (format "resolved by %s"
                                 (syringe-thread-resolved thread))

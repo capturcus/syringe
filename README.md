@@ -102,7 +102,13 @@ the pull request through `gh` and shows it:
    that is every comment.  A change counts as seen once the cursor has
    been on it; `syringe-mark-all-seen` sees them all.
 4. Read the diff.  To comment on a line: `syringe-add-comment`, type,
-   `C-c C-c`.  The comment is pending: only you see it.
+   `C-c C-c`.  The comment is pending: only you see it.  GitHub takes
+   a comment only on a line that the changes of the pull request show,
+   so a changed line or one of the three lines on each side of a
+   change.  On any other line of a changed file syringe asks, before
+   you type, whether to go on with a comment on the whole file; that
+   one is pending too, and sits under the first line of the file once
+   it is saved.
 5. To answer a thread: `syringe-open-thread`, type on the input line at
    its end, `C-c C-c`.  `syringe-toggle-dot` on a comment asks the robot
    about that comment, and `syringe-pin-conversation` keeps the answer

@@ -139,6 +139,10 @@ of a review."
   commit           ; the commit that the thread was started on
   resolved         ; the login of who resolved it, or nil
   outdated         ; non-nil when GitHub calls it outdated
+  ;; Non-nil for a draft that is to be a comment on the whole file,
+  ;; though it was started on a line and sits under it until it is
+  ;; saved: GitHub takes no comment on that line.
+  whole
   comments)        ; its comments, the oldest first
 
 (defvar syringe--pull-number nil
