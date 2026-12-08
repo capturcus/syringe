@@ -2540,6 +2540,40 @@ anna  1 day ago  new reply\n  Because.\n> \n"))
       (should (equal (frame-parameter (syringe-test-thread-frame "T1") 'top)
                      (+ top 1))))))
 
+(ert-deftest syringe-test-thread-frames-two-widths ()
+  "A thread under lines of two windows of different widths resizes no frame.
+The threads are arranged after every command, and a terminal draws
+the whole screen again when a frame changes its size, also a frame
+that is not on the screen."
+  (syringe-test-with-pull-request
+    (syringe-test-start)
+    ;; The diff on the left and the code on the right, side by side and
+    ;; not equally wide.  Thread T1 is under a line of each.
+    (select-window (syringe--window 'diff))
+    (delete-other-windows)
+    (set-window-buffer (split-window-right 50)
+                       (find-file-noselect (syringe-test-path "src/main.rs")))
+    (syringe--arrange-threads)
+    (should (equal (sort (mapcar #'frame-width
+                                 (seq-filter
+                                  (lambda (frame)
+                                    (and (frame-visible-p frame)
+                                         (equal (frame-parameter
+                                                 frame 'syringe-thread)
+                                                "T1")))
+                                  syringe--thread-frames))
+                         #'<)
+                   '(47 68)))
+    (let ((resized 0)
+          (resize (symbol-function 'set-frame-width)))
+      (cl-letf (((symbol-function 'set-frame-width)
+                 (lambda (&rest arguments)
+                   (cl-incf resized)
+                   (apply resize arguments))))
+        (syringe--arrange-threads)
+        (syringe--arrange-threads))
+      (should (= resized 0)))))
+
 (ert-deftest syringe-test-thread-range ()
   "A thread about several lines names them."
   (let ((thread (syringe-test-thread

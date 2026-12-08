@@ -38,7 +38,8 @@
 The text is in the input line of the thread.")
 
 (defvar-local syringe--rows nil
-  "How many lines this buffer takes in a window, as (WIDTH . LINES), or nil.")
+  "How many lines this buffer takes in a window, as (WIDTH . LINES) pairs.
+There is a pair for every width that the lines were counted for.")
 
 (defun syringe--viewer ()
   "Return your login on GitHub."

@@ -533,18 +533,21 @@ Prefer one that is not on the screen, and make one if there is none."
 (defun syringe--thread-rows (thread width)
   "Return how many lines THREAD takes in a frame that is WIDTH columns wide."
   (with-current-buffer (syringe--thread-buffer thread)
-    (unless (eql width (car syringe--rows))
-      ;; Lines are counted as a window shows them, so in a frame that
-      ;; has the width.  It must not be one that is on the screen: the
-      ;; cursor may be in it.
-      (let ((frame (syringe--free-thread-frame
-                    (seq-filter #'frame-visible-p syringe--thread-frames))))
-        (set-frame-width frame width)
-        (syringe--frame-show frame (current-buffer))
-        (setq syringe--rows
-              (cons width (count-screen-lines nil nil nil
-                                              (frame-root-window frame))))))
-    (cdr syringe--rows)))
+    ;; Lines are counted as a window shows them, so in a frame that has
+    ;; the width.  It must not be one that is on the screen: the cursor
+    ;; may be in it.  A terminal draws the whole screen again when a
+    ;; frame changes its size, also one that is not on the screen, and
+    ;; a thread under a line of the diff and of a file is asked for the
+    ;; widths of both windows after every command.  So each width is
+    ;; counted once.
+    (or (alist-get width syringe--rows)
+        (let ((frame (syringe--free-thread-frame
+                      (seq-filter #'frame-visible-p syringe--thread-frames))))
+          (set-frame-width frame width)
+          (syringe--frame-show frame (current-buffer))
+          (setf (alist-get width syringe--rows)
+                (count-screen-lines nil nil nil
+                                    (frame-root-window frame)))))))
 
 (defun syringe--thread-height (thread window)
   "Return how many lines the frame of THREAD is high under a line of WINDOW.
