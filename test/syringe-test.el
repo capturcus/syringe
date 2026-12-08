@@ -2574,6 +2574,49 @@ that is not on the screen."
         (syringe--arrange-threads))
       (should (= resized 0)))))
 
+(ert-deftest syringe-test-thread-typing-two-widths ()
+  "Typing in a thread under lines of two windows of different widths.
+What is typed may make the thread higher, so its lines are counted
+again after every key, for both widths, and no frame is resized."
+  (syringe-test-with-pull-request
+    (syringe-test-start)
+    (select-window (syringe--window 'diff))
+    (delete-other-windows)
+    ;; The line of T1 near the top, so that all of the thread fits.
+    (search-forward "CHANGED ten")
+    (set-window-start nil (pos-bol 0))
+    (select-window (split-window-right 50))
+    (switch-to-buffer (find-file-noselect (syringe-test-path "src/main.rs")))
+    (syringe--arrange-threads)
+    (goto-char (syringe--line-start 9))
+    (syringe-open-thread)
+    (syringe--go-to-input syringe--thread)
+    (let ((heights (lambda ()
+                     (sort (mapcar
+                            #'frame-height
+                            (seq-filter
+                             (lambda (frame)
+                               (and (frame-visible-p frame)
+                                    (equal (frame-parameter
+                                            frame 'syringe-thread)
+                                           "T1")))
+                             syringe--thread-frames))
+                           #'<)))
+          (resized 0)
+          (resize (symbol-function 'set-frame-width)))
+      (should (equal (funcall heights) '(5 5)))
+      (cl-letf (((symbol-function 'set-frame-width)
+                 (lambda (&rest arguments)
+                   (cl-incf resized)
+                   (apply resize arguments))))
+        ;; Sixty letters after the prompt take two lines in the frame
+        ;; that is 47 columns wide, and one in the frame of 68.
+        (dotimes (_ 60)
+          (insert "x")
+          (syringe--arrange-threads)))
+      (should (= resized 0))
+      (should (equal (funcall heights) '(5 6))))))
+
 (ert-deftest syringe-test-thread-range ()
   "A thread about several lines names them."
   (let ((thread (syringe-test-thread
