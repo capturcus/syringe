@@ -3796,5 +3796,246 @@ resolve host")))
           (let ((syringe--root directory))
             (should (equal (syringe-swarm-description 7) ""))))))))
 
+;;;; Perforce and Swarm
+
+;; These tests have a fake Perforce and a fake Swarm.  The scratch
+;; repository is the workspace: the files that its second commit
+;; changed are open, and what its first commit has is what the
+;; workspace has of the depot.  The fakes stand where syringe would
+;; run p4 and curl, and answer with what those print.
+
+(defvar syringe-test-open nil
+  "The open files of the fake workspace, each (PATH ACTION CHANGELIST).")
+
+(defvar syringe-test-shelves nil
+  "The shelved changelists of the fake Perforce, each (NUMBER . FILES).
+FILES are the open files as they were shelved, each (PATH . TEXT),
+with TEXT nil for a file that is deleted.")
+
+(defvar syringe-test-review nil
+  "The review that the fake Swarm has, as the JSON of Swarm reads here.")
+
+(defvar syringe-test-comments nil
+  "The comments that the fake Swarm has, the oldest first, as its JSON reads.")
+
+(defvar syringe-test-deaf nil
+  "If non-nil, the fake Swarm drops a vote, as Swarm drops one of the author.")
+
+(defun syringe-test-shelve (change &rest texts)
+  "Shelve the open files of the fake workspace in CHANGE, as they are now.
+TEXTS are files that the shelf has with another text, each (PATH . TEXT)."
+  (setf (alist-get change syringe-test-shelves)
+        (mapcar (pcase-lambda (`(,path ,action ,_))
+                  (cons path
+                        (cond ((assoc path texts)
+                               (cdr (assoc path texts)))
+                              ((not (equal action "delete"))
+                               (syringe--read-text (syringe-test-path path))))))
+                syringe-test-open)))
+
+(defun syringe-test-new-version (&rest texts)
+  "Give the review of the fake Swarm a new version, the work of anna.
+It has the open files of the fake workspace as they are now, but for
+TEXTS, which are as `syringe-test-shelve' takes them.  Swarm keeps
+each version in a changelist of its own, and the changelist of the
+review has the newest."
+  (let* ((versions (alist-get 'versions syringe-test-review))
+         (archive (+ 78 (length versions))))
+    (apply #'syringe-test-shelve archive texts)
+    (apply #'syringe-test-shelve 77 texts)
+    (setf (alist-get 'versions syringe-test-review)
+          (append versions
+                  `(((change . 77) (user . "anna")
+                     (archiveChange . ,archive)))))))
+
+(defun syringe-test-post (user body &optional context task)
+  "Have USER post a comment that says BODY on the fake Swarm; return its number.
+CONTEXT says where the comment is, as a request to Swarm says it, and
+TASK is its task state if it is a task.  As Swarm does, the fake adds
+the line of the comment and the lines above it to CONTEXT."
+  (let-alist context
+    (let* ((id (1+ (length syringe-test-comments)))
+           (path (and .file (string-remove-prefix "//depot/" .file)))
+           (number (and-let* ((number (or .leftLine .rightLine)))
+                     (string-to-number (format "%s" number))))
+           (text (cond ((not number) nil)
+                       (.leftLine
+                        (syringe-test-git "show" (concat "HEAD~1:" path)))
+                       (t
+                        (let-alist (nth (1- .version)
+                                        (alist-get 'versions
+                                                   syringe-test-review))
+                          (cdr (assoc path (alist-get .archiveChange
+                                                      syringe-test-shelves)))))))
+           (lines (and text
+                       (seq-subseq (split-string text "\n")
+                                   (max 0 (- number 5)) number))))
+      (setq syringe-test-comments
+            (append
+             syringe-test-comments
+             `(((id . ,id) (user . ,user) (body . ,body)
+                (time . ,(+ (- (floor (float-time)) 86500) id))
+                (flags) (taskState . ,(or task "comment"))
+                (context
+                 ,@context
+                 ,@(and lines
+                        `((content
+                           ,@(mapcar (lambda (line) (concat " " line))
+                                     (butlast lines))
+                           ,(concat (if .leftLine "-" "+")
+                                    (car (last lines)))))))))))
+      id)))
+
+(defun syringe-test-p4 (_root &rest args)
+  "Return what p4 would print for ARGS in the fake workspace.
+Return nil where p4 would fail."
+  (pcase args
+    ('("-ztag" "info")
+     (format "... userName me\n... clientRoot %s\n\n"
+             (directory-file-name syringe-test-root)))
+    ('("-ztag" "property" "-l" "-n" "P4.Swarm.URL")
+     "... name P4.Swarm.URL\n... value https://swarm.example.com/\n\
+... time 1\n\n")
+    (`("-ztag" "opened" . ,only)
+     (mapconcat
+      (pcase-lambda (`(,path ,action ,change))
+        (if (and only (not (equal change (nth 1 only))))
+            ""
+          (format "... depotFile //depot/%s\n... clientFile //ws/%s\n\
+... rev 3\n... haveRev %s\n... action %s\n... change %s\n... type text\n\n"
+                  path path (if (equal action "add") "none" "3")
+                  action change)))
+      syringe-test-open ""))
+    (`("-ztag" "describe" "-S" "-s" ,change)
+     (and-let* ((shelf (assq (string-to-number change) syringe-test-shelves)))
+       (concat
+        (format "... change %s\n... user swarm\n... desc %s\n\
+... status pending\n... shelved \n"
+                change (alist-get 'description syringe-test-review))
+        (cl-loop for (path . text) in (cdr shelf)
+                 for number from 0
+                 concat (format "... depotFile%d //depot/%s\n\
+... action%d %s\n... type%d text\n... rev%d 3\n"
+                                number path
+                                number (nth 1 (assoc path syringe-test-open))
+                                number number)
+                 ;; A file that is deleted has no contents.
+                 concat (if text
+                            (format "... fileSize%d %d\n... digest%d %s\n"
+                                    number (string-bytes text)
+                                    number (upcase (md5 text)))
+                          ""))
+        "\n")))
+    (`("print" "-q" "-o" ,copy ,file)
+     (and-let* ((text
+                 (cond ((string-match "\\`//depot/\\(.*\\)@=\\([0-9]+\\)\\'"
+                                      file)
+                        (cdr (assoc (match-string 1 file)
+                                    (alist-get (string-to-number
+                                                (match-string 2 file))
+                                               syringe-test-shelves))))
+                       ((string-match "\\`//depot/\\(.*\\)#[0-9]+\\'" file)
+                        (ignore-errors
+                          (syringe-test-git
+                           "show" (concat "HEAD~1:" (match-string 1 file))))))))
+       (write-region text nil copy nil 'silent)
+       ""))))
+
+(defun syringe-test-swarm (_directory method path &optional data)
+  "Answer the request METHOD of PATH with DATA as Swarm would.
+The answer is JSON as it reads here.  A request that changes
+something is noted in `syringe-test-wrote', with its JSON read.  A
+comment that says `syringe-test-refuse' is refused."
+  (let ((data (if (stringp data) (syringe--json data) data)))
+    (unless (equal method "GET")
+      (push (list method path data) syringe-test-wrote))
+    (cond
+     ((equal (list method path) '("GET" "/api/v9/reviews/77"))
+      `((review . ,(copy-tree syringe-test-review))))
+     ((string-match "\\`/api/v9/comments\\?topic=reviews/77&max=\\([0-9]+\\)\
+\\(?:&after=\\([0-9]+\\)\\)?\\'"
+                    path)
+      (let* ((after (string-to-number (or (match-string 2 path) "0")))
+             (page (seq-take (seq-filter (lambda (comment)
+                                           (> (alist-get 'id comment) after))
+                                         syringe-test-comments)
+                             (string-to-number (match-string 1 path)))))
+        `((comments . ,(copy-tree page))
+          (lastSeen . ,(alist-get 'id (car (last page)))))))
+     ((equal (list method path) '("POST" "/api/v9/comments/"))
+      (let-alist data
+        (when (equal .body syringe-test-refuse)
+          (error "Swarm refused: Bad Request"))
+        `((comment (id . ,(syringe-test-post "me" .body .context
+                                             .taskState))))))
+     ((and (equal method "PATCH")
+           (string-match "\\`/api/v9/comments/\\([0-9]+\\)\\'" path))
+      (setf (alist-get 'taskState
+                       (nth (1- (string-to-number (match-string 1 path)))
+                            syringe-test-comments))
+            (string-remove-prefix "taskState=" (car data)))
+      nil)
+     ((string-match "\\`/reviews/77/vote/\\(up\\|down\\)\\'" path)
+      (unless syringe-test-deaf
+        (setf (alist-get 'me (alist-get 'participants syringe-test-review))
+              `((vote (value . ,(if (equal (match-string 1 path) "up") 1 -1))
+                      (version . ,(length (alist-get 'versions
+                                                     syringe-test-review)))
+                      (isStale . nil)))))
+      '((isValid . t)))
+     (t (error "Swarm refused: Not Found")))))
+
+(defun syringe-test-call-with-swarm (function)
+  "Call FUNCTION in a scratch repository that is a Perforce workspace.
+The files that its last commit changed are open in the default
+changelist.  Review 77 of the fake Swarm has them as they are, in its
+one version.  Its author is anna, and you are me."
+  (syringe-test-with-repository
+    (let ((syringe-p4--diffs (make-hash-table :test #'equal))
+          (syringe-swarm--servers nil)
+          (syringe--said nil)
+          (syringe-test-open (list (list "notes.txt" "edit" "default")
+                                   (list "src/gone.rs" "delete" "default")
+                                   (list "src/main.rs" "edit" "default")))
+          (syringe-test-shelves nil)
+          (syringe-test-review
+           (copy-tree '((id . 77) (author . "anna")
+                        (description . "Rework\n\nWhy.\n")
+                        (participants (anna) (me))
+                        (stateLabel . "Needs Review") (versions))))
+          (syringe-test-comments nil)
+          (syringe-test-wrote nil)
+          (syringe-test-refuse nil)
+          (syringe-test-deaf nil))
+      (cl-letf (((symbol-function 'redisplay) #'ignore)
+                ((symbol-function 'syringe-p4--run) #'syringe-test-p4)
+                ((symbol-function 'syringe-swarm--call) #'syringe-test-swarm)
+                ((symbol-function 'syringe-swarm--later)
+                 (lambda (directory path on-done)
+                   (funcall on-done t
+                            (syringe-test-swarm directory "GET" path)))))
+        (syringe-test-new-version)
+        (funcall function)))))
+
+(defmacro syringe-test-with-swarm (&rest body)
+  "Run BODY in a scratch repository that is a Perforce workspace.
+See `syringe-test-call-with-swarm'."
+  (declare (indent 0) (debug t))
+  `(syringe-test-call-with-swarm (lambda () ,@body)))
+
+(defun syringe-test-start-swarm ()
+  "Start a review of review 77 of the fake Swarm and let the robot read it."
+  (syringe-start syringe-test-root "77" 'p4)
+  (syringe-test-answer "ready"))
+
+(defun syringe-test-status ()
+  "Return the lines about the pull request that stand above the diff."
+  (with-current-buffer syringe--diff-buffer
+    (let ((start (text-property-any (point-min) (point-max)
+                                    'syringe-status t)))
+      (buffer-substring-no-properties
+       start (next-single-property-change start 'syringe-status nil
+                                          (point-max))))))
+
 (provide 'syringe-test)
 ;;; syringe-test.el ends here
