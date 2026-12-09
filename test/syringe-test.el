@@ -4631,5 +4631,20 @@ prints that for a file\\.\n\nMy message:\nAnd now\\?\\'"
         (should (equal place (cons 'p4 syringe-test-root)))))
     (should-error (syringe--locate "/") :type 'user-error)))
 
+(ert-deftest syringe-test-engine-perforce ()
+  "In a review of a Perforce workspace the robot may run p4 and curl."
+  (skip-unless (executable-find "sh"))
+  (let ((script "echo '{\"type\":\"assistant.message\",\"data\":\
+{\"content\":\"ready\"}}'\n")
+        (allowed (lambda (arguments)
+                   (seq-filter (lambda (argument)
+                                 (string-match-p "p4\\|curl" argument))
+                               arguments))))
+    (should-not (funcall allowed (car (syringe-test-run-engine script))))
+    (let ((syringe--about '(:kind (review . 77))))
+      (should (equal (funcall allowed (car (syringe-test-run-engine script)))
+                     '("--allow-tool=shell(p4:*)"
+                       "--allow-tool=shell(curl)"))))))
+
 (provide 'syringe-test)
 ;;; syringe-test.el ends here
