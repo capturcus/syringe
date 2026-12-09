@@ -4471,5 +4471,18 @@ newest version does not have their lines"
       (syringe-open-thread)
       (should (string-search "task: addressed" (syringe-test-text))))))
 
+(ert-deftest syringe-test-github-is-not-swarm ()
+  "A pull request has no tasks and no versions."
+  (syringe-test-with-pull-request
+    (syringe-test-start)
+    (syringe-test-in-code "src/main.rs" 10)
+    (should (string-prefix-p "Only Swarm has tasks"
+                             (cadr (should-error (syringe-advance-task)
+                                                 :type 'user-error))))
+    (should (string-prefix-p "Only a review on Swarm has versions"
+                             (cadr (should-error (syringe-diff-against)
+                                                 :type 'user-error))))
+    (should (equal (mapcar #'car syringe-test-wrote) '(find)))))
+
 (provide 'syringe-test)
 ;;; syringe-test.el ends here
