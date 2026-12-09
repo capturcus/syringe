@@ -254,8 +254,7 @@ this thread; the thread was started on %s"
   "Return the line that shows THREAD in the list of threads."
   (let ((first (car (syringe-thread-comments thread))))
     (format "%-10s %-28s %s: %s"
-            (cond ((syringe-thread-resolved thread) "resolved")
-                  ((syringe-thread-outdated thread) "outdated")
+            (cond ((syringe--thread-state thread))
                   ((syringe--thread-changes thread) "news")
                   (t ""))
             (syringe--thread-title thread)

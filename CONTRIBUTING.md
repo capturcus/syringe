@@ -42,6 +42,11 @@ code is in `syringe.el` and in the files `syringe-*.el` next to it:
     swarm     syringe-swarm.el: the functions that reach Swarm, where
               a change in a Perforce workspace is reviewed
 
+The parts under `github` show a review on Swarm too.  They reach git
+or Perforce through `syringe--vc`, and GitHub or Swarm through
+`syringe--forge`: a function that only one of them has belongs in its
+own file, under the name that the dispatch looks for.
+
 `syringe.el` loads the parts and has the commands that open a review.
 It is `package`, as is what makes the files a package that can be
 installed: the headers and the autoload cookies.

@@ -119,8 +119,13 @@ of a review."
   body             ; its text
   time             ; when it was written, as GitHub prints times
   ;; `pending' or `submitted' in a thread, the verdict of a review, and
-  ;; nil for a general comment.
+  ;; nil for a general comment.  On Swarm, `pending', `archived' or nil.
   state
+  ;; On Swarm any comment can be a task: `open', `addressed' or
+  ;; `verified', and `comment' for a comment that is none.  It is nil
+  ;; on GitHub, which has no tasks.
+  task
+  note             ; a few words about what it is on or answers, or nil
   url)             ; its page on GitHub
 
 (cl-defstruct (syringe-thread
@@ -140,9 +145,15 @@ of a review."
   text             ; the line itself
   above            ; the lines above it, the nearest first
   hunk             ; the part of the diff that GitHub keeps with it
-  commit           ; the commit that the thread was started on
-  resolved         ; the login of who resolved it, or nil
-  outdated         ; non-nil when GitHub calls it outdated
+  ;; The commit that the thread was started on.  On Swarm, the number
+  ;; of the version of the review, as a string.
+  commit
+  ;; The login of who resolved it, or nil.  On Swarm, t for a thread
+  ;; whose first comment is a verified task.
+  resolved
+  ;; Non-nil when GitHub calls it outdated.  On Swarm, when the code
+  ;; does not have its line any more.
+  outdated
   ;; Non-nil for a draft that is to be a comment on the whole file,
   ;; though it was started on a line and sits under it until it is
   ;; saved: GitHub takes no comment on that line.

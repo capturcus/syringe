@@ -26,6 +26,11 @@
 ;; on this side, for the whole pull request and not for one review:
 ;; what you have seen of it, which threads you folded or unfolded by
 ;; hand, and the conversations with the robot about its comments.
+;;
+;; A review of a Perforce workspace shows a review on Swarm in the same
+;; way.  This part and the ones after it say pull request and GitHub
+;; for both, and reach either through `syringe--forge'.  A version of a
+;; review on Swarm stands where a commit of a pull request does.
 
 (defvar-local syringe--thread nil
   "The thread that this buffer shows in a window of its own.")
@@ -76,6 +81,19 @@ THREAD is nil for a general comment and for the summary of a review."
   (cl-loop for (comment . nil) in (syringe--all-comments)
            when (eq (syringe-comment-state comment) 'pending)
            collect comment))
+
+(defun syringe--thread-task (thread)
+  "Return the task state of the first comment of THREAD, or nil.
+It is nil on GitHub, which has no tasks, and for a draft."
+  (and-let* ((first (car (syringe-thread-comments thread))))
+    (syringe-comment-task first)))
+
+(defun syringe--thread-state (thread)
+  "Return the words for the state of THREAD, or nil if it is only open."
+  (cond ((memq (syringe--thread-task thread) '(open addressed verified))
+         (format "task: %s" (syringe--thread-task thread)))
+        ((syringe-thread-resolved thread) "resolved")
+        ((syringe-thread-outdated thread) "outdated")))
 
 (defun syringe--commit-name (commit)
   "Return what COMMIT of the pull request is, its short name and its subject."
@@ -130,7 +148,9 @@ The value is a list of changes.  A change is a property list:
   :kind    what happened: `thread', `reply', `comment' or `review' for
            something new, `edited', `deleted', `dismissed', `resolved',
            `reopened', `outdated', `commits', `described', or the new
-           state of the pull request, such as `merged'
+           state of the pull request, such as `merged'; on Swarm also
+           `task', for a task that changed its state, and `stale', for
+           your vote when a newer version has come
   :who     the login of who did it, if GitHub tells
   :thread  the thread that it happened in, or nil
   :slot, :id and :value
@@ -161,6 +181,13 @@ that is new."
              (setq syringe--seen (plist-put syringe--seen slot value)))
             ((not (equal value (plist-get syringe--seen slot)))
              (funcall change kind who slot nil value))))
+    ;; A vote that is given or taken back is no news; you did that.
+    (let ((vote (plist-get pull :vote)))
+      (cond ((equal vote (plist-get syringe--seen :vote)))
+            ((nth 2 vote)
+             (funcall change 'stale nil :vote nil vote))
+            (t
+             (setq syringe--seen (plist-put syringe--seen :vote vote)))))
     (let ((now (syringe--all-comments)))
       (pcase-dolist (`(,comment . ,thread) now)
         (let* ((id (syringe-comment-id comment))
@@ -195,17 +222,23 @@ that is new."
       (let* ((id (syringe-thread-id thread))
              (seen (assoc id (plist-get syringe--seen :threads)))
              (resolved (syringe-thread-resolved thread))
-             (value (list (and resolved t) (syringe-thread-outdated thread))))
+             (task (syringe--thread-task thread))
+             (value (list (or task (and resolved t))
+                          (syringe-thread-outdated thread))))
         (cond ((null seen)
                (setq syringe--seen
                      (plist-put syringe--seen :threads
                                 (cons (cons id value)
                                       (plist-get syringe--seen :threads)))))
-              ((not (eq (nth 1 seen) (car value)))
+              ((eq (nth 1 seen) (car value))
+               (when (and (nth 1 value) (not (nth 2 seen)))
+                 (funcall change 'outdated nil :threads id value thread)))
+              ;; Swarm does not tell who changed a task.
+              (task
+               (funcall change 'task nil :threads id value thread))
+              (t
                (funcall change (if resolved 'resolved 'reopened) resolved
-                        :threads id value thread))
-              ((and (nth 1 value) (not (nth 2 seen)))
-               (funcall change 'outdated nil :threads id value thread)))))
+                        :threads id value thread)))))
     (nreverse changes)))
 
 (defun syringe--see (change)
@@ -269,6 +302,10 @@ hand any more."
       ('resolved (format "resolved by %s" who))
       ('reopened "reopened")
       ('outdated "outdated")
+      ('task (pcase (car (plist-get change :value))
+               ('comment "not a task any more")
+               (task (format "task: %s" task))))
+      ('stale "your vote is stale: a newer version came")
       ('commits (plist-get (syringe--forge 'words) :news))
       ('described "the title or the description was edited")
       (state (format "the %s is %s now" (syringe--forge 'name nil) state)))))
@@ -337,11 +374,51 @@ Signal an error on a line that is being typed."
            (syringe--forge 'name syringe--pull-number))
           (t (user-error "A dot cannot sit on a line that you are typing")))))
 
+(defun syringe--versions-line ()
+  "Return a line about the versions of the review on Swarm, or an empty string.
+It says which version the workspace has, what the diff is taken
+against and how you voted.  A pull request has no versions."
+  (let ((pull syringe--pull-request)
+        (against (plist-get syringe--about :against)))
+    (if (not (plist-member pull :have))
+        ""
+      (let ((head (plist-get pull :head))
+            (have (plist-get pull :have)))
+        (concat
+         (string-join
+          (delq nil
+                (list
+                 (cond ((null have)
+                        (format "Your files are of none of its %d versions"
+                                head))
+                       ;; Which version they started as is then a guess.
+                       ((plist-get pull :differ)
+                        (format "Your files are not as any version has them; \
+the nearest is version %d of %d"
+                                have head))
+                       ((< have head)
+                        (format "You have version %d of %d: unshelve the \
+newest"
+                                have head))
+                       (t (format "You have version %d of %d" have head)))
+                 (if against
+                     (format "The diff shows what changed since version %d"
+                             (car against))
+                   "The diff shows the whole change")
+                 (pcase (plist-get pull :vote)
+                   (`(,value ,_ ,stale)
+                    (format "You voted %s%s"
+                            (if (> value 0) "up" "down")
+                            (if stale ", on an older version" ""))))))
+          ".  ")
+         ".\n")))))
+
 (defun syringe--show-status ()
   "Show the line about the pull request above the diff.
 It stands under the messages of the commits.  It has the title of
 the pull request and says how many changes you have not seen and how
-many of your comments are pending."
+many of your comments are pending.  A review on Swarm has a second
+line; see `syringe--versions-line'."
   (when-let* ((buffer (get-buffer syringe--diff-buffer)))
     (with-current-buffer buffer
       (save-excursion
@@ -355,11 +432,12 @@ many of your comments are pending."
             (when (re-search-forward "^diff --git " nil 'move)
               (goto-char (pos-bol)))
             (insert (propertize
-                     (format "%s: %s  (%d unseen, %d pending)\n"
+                     (format "%s: %s  (%d unseen, %d pending)\n%s"
                              (syringe--pull-title)
                              (plist-get syringe--pull-request :title)
                              (length (syringe--unseen))
-                             (length (syringe--pending-comments)))
+                             (length (syringe--pending-comments))
+                             (syringe--versions-line))
                      'face 'syringe-pull-request
                      ;; The diff is fontified, which takes `face' away.
                      'font-lock-face 'syringe-pull-request
@@ -367,7 +445,7 @@ many of your comments are pending."
 
 (defun syringe--shown-diff ()
   "Return the diff that the current buffer shows.
-That is its text without the line about the pull request."
+That is its text without the lines about the pull request."
   (save-restriction
     (widen)
     (let ((status (text-property-any (point-min) (point-max)

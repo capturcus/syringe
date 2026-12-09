@@ -163,6 +163,8 @@ backquotes, is left alone."
 
 (defun syringe--insert-comment (comment thread change dim)
   "Insert COMMENT: a line with its author, age and state, then its text.
+On Swarm the line says also whether the comment is a task, and what
+a comment that is in no thread is on or answers.
 THREAD is its thread, or nil.  CHANGE is what is news about it, or
 nil; the line then says so.  DIM non-nil means to dim a comment
 without news."
@@ -189,6 +191,14 @@ without news."
                         (propertize (concat "  " (plist-get words :pending))
                                     'face (plist-get words :pending-face))))
                      (_ (propertize (format "  %s" state) 'face face)))
+                   (when (memq (syringe-comment-task comment)
+                               '(open addressed verified))
+                     (propertize (format "  task: %s"
+                                         (syringe-comment-task comment))
+                                 'face face))
+                   (when (syringe-comment-note comment)
+                     (propertize (concat "  " (syringe-comment-note comment))
+                                 'face (or face 'syringe-dim)))
                    (when change
                      (propertize (concat "  " (syringe--change-label change))
                                  'face (syringe--news-face change)))
@@ -231,12 +241,22 @@ text for this thread is put after its prompt again."
                nil))
     (when (syringe-thread-whole thread)
       (funcall say "about the whole file" nil))
-    (cond ((syringe-thread-resolved thread)
+    ;; Swarm does not tell who verified a task; the first comment of
+    ;; the thread shows the state of its task.
+    (cond ((stringp (syringe-thread-resolved thread))
            (funcall say (format "resolved by %s"
                                 (syringe-thread-resolved thread))
                     (funcall of 'resolved)))
           ((funcall of 'reopened)
-           (funcall say "reopened" (funcall of 'reopened))))
+           (funcall say "reopened" (funcall of 'reopened)))
+          ((funcall of 'task)
+           (funcall say (syringe--change-label (funcall of 'task))
+                    (funcall of 'task))))
+    (when-let* ((have (plist-get syringe--pull-request :have))
+                ((> (string-to-number (syringe-thread-commit thread)) have)))
+      (funcall say (format "on version %s, which you do not have yet"
+                           (syringe-thread-commit thread))
+               nil))
     (when (syringe-thread-outdated thread)
       (funcall say "outdated" (funcall of 'outdated)))
     (dolist (change changes)
@@ -591,9 +611,7 @@ robot is about one of its comments."
      (propertize
       (format "▸ %s  %s  %d comment%s  %s"
               (if comments (syringe-comment-author (car comments)) "you")
-              (cond ((syringe-thread-resolved thread) "resolved")
-                    ((syringe-thread-outdated thread) "outdated")
-                    (t "open"))
+              (or (syringe--thread-state thread) "open")
               (length comments)
               (if (= (length comments) 1) "" "s")
               (string-replace
