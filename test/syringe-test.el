@@ -3718,5 +3718,83 @@ More.
                                       directory
                                       "//depot/trunk/a/one.c#9"))))))))))
 
+(ert-deftest syringe-test-swarm-curl ()
+  "A request goes to Swarm through curl; what Swarm refuses is an error."
+  (ert-with-temp-directory directory
+    (let* ((syringe-swarm--servers
+            (list (list directory "https://swarm.example.com" "me")))
+           (syringe-curl-program
+            (syringe-test-script directory "curl" "\
+printf '%s\\n' \"$@\" > arguments
+case \"$*\" in
+  *'-X GET'*) ;;
+  *) cat > input;;
+esac
+case \"$*\" in
+  */comments/8) printf '%s\\n400' '{\"error\":\"Bad Request\",\"details\":{\"taskState\":\"Invalid task state\"}}';;
+  */reviews/9) echo 'curl: (6) Could not resolve host' >&2; printf '\\n000'; exit 6;;
+  *) printf '%s\\n200' '{\"comment\":{\"id\":5,\"context\":[],\"flags\":[\"closed\"]}}';;
+esac
+"))
+           (sent (lambda (&rest arguments)
+                   (should (equal (syringe-test-lines
+                                   (expand-file-name "arguments" directory))
+                                  (append '("-sS" "-u" "me:" "-X")
+                                          (list (car arguments))
+                                          '("-H" "Accept: application/json"
+                                            "-w" "%{http_code}")
+                                          (cdr arguments))))))
+           (answer '((comment (id . 5) (context) (flags "closed"))))
+           (result nil)
+           (later (lambda (path)
+                    (setq result nil)
+                    (let ((process (syringe-swarm--later
+                                    directory path
+                                    (lambda (&rest answer)
+                                      (setq result answer)))))
+                      (with-timeout (30 (error "Swarm has not answered"))
+                        (while (not result)
+                          (accept-process-output process 0.1))))
+                    result)))
+      ;; JSON goes in through the standard input.
+      (should (equal (syringe-swarm--call directory "POST" "/api/v9/comments/"
+                                          "{\"body\":\"Żółw\"}")
+                     answer))
+      (funcall sent "POST" "-H" "Content-Type: application/json"
+               "--data-binary" "@-"
+               "https://swarm.example.com/api/v9/comments/")
+      (should (equal (syringe--read-text (expand-file-name "input" directory))
+                     "{\"body\":\"Żółw\"}"))
+      (syringe-swarm--call directory "PATCH" "/api/v9/comments/5"
+                           '("taskState=open"))
+      (funcall sent "PATCH" "--data-urlencode" "taskState=open"
+               "https://swarm.example.com/api/v9/comments/5")
+      (should (equal (cadr (should-error
+                            (syringe-swarm--call directory "PATCH"
+                                                 "/api/v9/comments/8"
+                                                 '("taskState=done"))))
+                     "Swarm refused: Bad Request  Invalid task state"))
+      ;; Curl ends with a status of its own when nothing answers.
+      (should (equal (cadr (should-error
+                            (syringe-swarm--call directory "GET"
+                                                 "/api/v9/reviews/9")))
+                     "Swarm did not answer: curl: (6) Could not resolve host"))
+      (should (equal (funcall later "/api/v9/reviews/7") (list t answer)))
+      (funcall sent "GET" "https://swarm.example.com/api/v9/reviews/7")
+      (should (equal (funcall later "/api/v9/reviews/9")
+                     '(nil "Swarm did not answer: curl: (6) Could not \
+resolve host")))
+      (let ((syringe-curl-program "syringe-test-no-such-program"))
+        (should (equal (funcall later "/api/v9/reviews/7")
+                       '(nil "Cannot find the program \
+`syringe-test-no-such-program'"))))
+      ;; A Perforce server need not have a Swarm.
+      (let ((syringe-swarm--servers nil))
+        (cl-letf (((symbol-function 'syringe-p4--run) #'ignore))
+          (should (equal (funcall later "/api/v9/reviews/7")
+                         '(nil "Perforce does not say where its Swarm is")))
+          (let ((syringe--root directory))
+            (should (equal (syringe-swarm-description 7) ""))))))))
+
 (provide 'syringe-test)
 ;;; syringe-test.el ends here
