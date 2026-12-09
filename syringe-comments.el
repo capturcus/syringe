@@ -9,6 +9,7 @@
 ;;; Code:
 
 (require 'syringe-core)
+(require 'syringe-git)
 (require 'syringe-gh)
 (require 'syringe-popup)
 (require 'syringe-chat)

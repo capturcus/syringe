@@ -131,6 +131,7 @@
 
 (require 'syringe-colors)
 (require 'syringe-core)
+(require 'syringe-git)
 (require 'syringe-engine)
 (require 'syringe-gh)
 (require 'syringe-popup)

@@ -219,34 +219,7 @@ syringe-p4-OPERATION:
 See `syringe--vc'."
   (apply #'syringe--vc (syringe--system) operation args))
 
-;;;; Git and files
-
-(defun syringe--git (root &rest args)
-  "Run git with ARGS in ROOT.
-Return its output without the final newline, or nil if git failed."
-  (with-temp-buffer
-    (setq default-directory root)
-    (and (eq 0 (apply #'call-process "git" nil t nil args))
-         (string-trim-right (buffer-string)))))
-
-(defun syringe--git-diff (root args)
-  "Return what `git diff' with ARGS prints in the git repository at ROOT."
-  (with-temp-buffer
-    (setq default-directory root)
-    (let ((status (apply #'call-process "git" nil t nil
-                         "--no-pager" "diff" "--no-color" "--no-ext-diff"
-                         args)))
-      (unless (eq status 0)
-        (user-error "Git diff failed: %s" (string-trim (buffer-string))))
-      (buffer-string))))
-
-(defun syringe-git-directory (root)
-  "Return the directory with the saved reviews of the repository at ROOT.
-It is in the directory .git of the repository, so a review is never
-committed."
-  (expand-file-name "syringe"
-                    (or (syringe--git root "rev-parse" "--absolute-git-dir")
-                        (user-error "No git repository at %s" root))))
+;;;; Files
 
 (defun syringe--diff-file (file)
   "Return the file with the diff of the review saved in FILE."

@@ -34,6 +34,7 @@ code is in `syringe.el` and in the files `syringe-*.el` next to it:
               with its answers
     engine    syringe-engine.el: the three functions that run the robot
     reviews   syringe-reviews.el: saving reviews and opening them again
+    git       syringe-git.el: what a review needs of a git repository
     github    syringe-github.el, syringe-threads.el, syringe-view.el,
               syringe-comments.el and syringe-gh.el: the pull request
               of a review, and the functions that reach GitHub
