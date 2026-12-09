@@ -222,7 +222,8 @@ no comment at all.
 Swarm takes a comment on every line of a file of the review, and on
 its newest version only.  So the file must be as that version has
 it: with an older version unshelved, or with changes of your own in
-the file, the line takes no comment."
+the file, the line takes no comment.  A removed line that only an
+earlier version has takes none either; see `syringe-diff-against'."
   (interactive)
   (syringe--pull-loaded)
   (when (eq (plist-get syringe--about :kind) 'unstaged)
@@ -518,10 +519,15 @@ on other people see the comments."
                             (syringe--verdict-words verdict)))
       ;; What was sent before a failure is on the site all the same.
       (unwind-protect
-          (syringe--forge 'submit syringe--root
-                          (plist-get syringe--pull-request :id)
-                          (plist-get syringe--pull-request :review)
-                          verdict summary)
+          (progn
+            (syringe--forge 'submit syringe--root
+                            (plist-get syringe--pull-request :id)
+                            (plist-get syringe--pull-request :review)
+                            verdict summary)
+            ;; On Swarm, this is the version to take the next diff
+            ;; against; see `syringe-diff-against'.
+            (when-let* ((have (plist-get syringe--pull-request :have)))
+              (setq syringe--seen (plist-put syringe--seen :reviewed have))))
         (syringe--github-load)))))
 
 (defun syringe-summary-give-up ()

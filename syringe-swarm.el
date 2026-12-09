@@ -558,7 +558,14 @@ Return at once.  Call ON-DONE later with t and the review, see
   "Return where the comment of THREAD, a draft, goes on Swarm.
 The value is (LINE SIDE nil), as `syringe-github-line' returns it.  A
 comment goes on the newest version of the review only; see
-`syringe-swarm--place'."
+`syringe-swarm--place'.  A removed line of a diff that is taken
+against an earlier version is in that version alone, so it takes no
+comment."
+  (when-let* ((against (plist-get syringe--about :against))
+              ((eq (syringe-thread-side thread) 'left)))
+    (user-error "Only version %d of the review has this line, and a comment \
+goes on the newest version"
+                (car against)))
   (list (syringe-swarm--place syringe--root syringe--pull-request thread)
         (syringe-thread-side thread)
         nil))

@@ -20,6 +20,7 @@
 (declare-function syringe--put-threads "syringe-threads" ())
 (declare-function syringe--show-status "syringe-github" ())
 (declare-function syringe--shown-diff "syringe-github" ())
+(declare-function syringe--tell-robot "syringe-robot" (about text))
 (declare-function syringe-pull-request "syringe-view" ())
 
 (defcustom syringe-diff-visit-selects-code t
@@ -336,6 +337,42 @@ the commit that is checked out? ")
                (signal (car err) (cdr err))))))
   (syringe--github-refresh)
   (syringe--save))
+
+(defun syringe-diff-against ()
+  "Choose what the diff of a review on Swarm is taken against.
+That is the base of the review, which shows the whole change as
+Swarm's page does, or an earlier version, which shows only what has
+changed since then.  The version that you last submitted a review of
+is offered first.  Either way it is the same review and the same
+diff view: the dots and the threads sit wherever their lines appear."
+  (interactive)
+  (let* ((versions (or (plist-get syringe--pull-request :versions)
+                       (user-error "Only a review on Swarm has versions, and \
+none is loaded")))
+         (reviewed (plist-get syringe--seen :reviewed))
+         (all (cons nil (number-sequence (length versions) 1 -1)))
+         (version (syringe--choose
+                   "Take the diff against: "
+                   (if reviewed (cons reviewed (remq reviewed all)) all)
+                   (lambda (version)
+                     (cond ((null version) "the base: the whole change")
+                           ((eql version reviewed)
+                            (format "version %d, which you reviewed last"
+                                    version))
+                           (t (format "version %d" version)))))))
+    (setq syringe--about
+          (plist-put syringe--about :against
+                     (and version
+                          (cons version (nth (1- version) versions)))))
+    (syringe--refresh-diff)
+    (syringe--show-status)
+    (syringe--tell-robot
+     'diff
+     (concat "From now on I look at the change in another way.  "
+             (syringe--code 'description
+                            (plist-get syringe--about :kind)
+                            (plist-get syringe--about :against))))
+    (syringe--save)))
 
 (provide 'syringe-diff)
 ;;; syringe-diff.el ends here
