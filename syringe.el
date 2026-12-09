@@ -65,6 +65,27 @@
 ;; pending comments, or what has changed since you last looked.  The
 ;; robot may read GitHub, and is told never to write there.
 ;;
+;; The code can also be in a Perforce workspace, and its review on
+;; Swarm.  That needs the p4 program, logged in, and curl; Swarm is
+;; reached with your Perforce login and no password.  `syringe-start'
+;; then takes the number of a review on Swarm, which you have unshelved
+;; into the workspace yourself, or of a pending changelist.  The diff
+;; shows the open files against what the workspace has of the depot.
+;; A review on Swarm is shown as a pull request is, and the same
+;; commands work on it, with these differences:
+;;
+;;   - Swarm keeps no pending comments.  Yours are kept on this
+;;     computer until `syringe-submit-review' sends them, and are
+;;     marked "pending (local)".
+;;   - A comment goes on the newest version of the review, so the
+;;     workspace must have that version.
+;;   - Swarm has tasks where GitHub has resolved threads; a thread
+;;     whose first comment is a verified task counts as resolved.
+;;   - The verdict of a review is a vote.
+;;   - A review has versions.  One saved review follows them all, and
+;;     `syringe-diff-against' shows what has changed since an earlier
+;;     one.
+;;
 ;; Commands.  None of them is bound to a key; bind them in your init file.
 ;;
 ;;   syringe-start              start a review of what has changed since a
@@ -111,12 +132,24 @@
 ;;   syringe-choose-pull-request
 ;;                              show another pull request, or none
 ;;
+;; For a review on Swarm:
+;;
+;;   syringe-diff-against       take the diff against an earlier version of
+;;                              the review, or against its base again
+;;   syringe-advance-task       make a comment a task, an open task
+;;                              addressed, an addressed one verified
+;;   syringe-reopen-task        make a task open again
+;;   syringe-toggle-task        make a comment a task, or a task a comment
+;;
 ;; A review is saved as you go, in the directory syringe inside the
 ;; repository's .git, so it is never committed.  A review belongs to
 ;; the commit that was checked out when it started: starting a review
 ;; on a commit that already has a saved review opens that one again.
 ;; What is kept about a pull request is in the directory github next to
-;; the saved reviews.
+;; the saved reviews.  A Perforce workspace has no such place: its
+;; reviews are in `syringe-p4-reviews', and a review there belongs to
+;; no commit.  What is kept about a review on Swarm is in the directory
+;; swarm next to them, with your pending comments.
 
 ;;; Code:
 
