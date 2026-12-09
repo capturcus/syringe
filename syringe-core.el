@@ -65,7 +65,9 @@ on the same line in the live code."
 :created is when it started and :kind what it reviews; see
 `syringe-git-kind' and `syringe-p4-kind'.  :commit is the commit the
 review belongs to and :head its short name and subject.  :changed is
-non-nil once the diff has changed since the robot read it.
+non-nil once the diff has changed since the robot read it, and :notes
+is what the robot is to hear with the next message, each (ABOUT .
+TEXT); see `syringe--tell-robot'.
 
 A review on Swarm has versions.  :against is nil while its diff shows
 the whole change, and (VERSION . CHANGELIST) while it shows what

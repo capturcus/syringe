@@ -12,6 +12,7 @@
 (require 'syringe-core)
 (require 'syringe-gh)
 (require 'syringe-dots)
+(require 'syringe-robot)
 
 ;; These are defined in parts that are loaded after this one.
 (declare-function syringe--forget-pull-request "syringe-threads" ())
@@ -260,23 +261,27 @@ that is new."
   "Work out what is news in the pull request that was just loaded.
 What you did yourself is no news and is noted as seen.  A thread that
 has news which the load before did not have is not kept folded by
-hand any more."
+hand any more.  The robot hears of a new version of a review on
+Swarm."
   (let ((before syringe--changes))
     (setq syringe--changes nil)
     (dolist (change (syringe--find-changes))
       (if (equal (plist-get change :who) (syringe--viewer))
           (syringe--see change)
         (push change syringe--changes)
-        (when-let* ((thread (plist-get change :thread))
-                    ((not (seq-some
-                           (lambda (old)
-                             (and (eq (plist-get old :kind)
-                                      (plist-get change :kind))
-                                  (equal (plist-get old :id)
-                                         (plist-get change :id))))
-                           before))))
-          (setq syringe--folds
-                (assoc-delete-all (syringe-thread-id thread) syringe--folds)))))
+        (unless (seq-some (lambda (old)
+                            (and (eq (plist-get old :kind)
+                                     (plist-get change :kind))
+                                 (equal (plist-get old :id)
+                                        (plist-get change :id))))
+                          before)
+          (when-let* ((thread (plist-get change :thread)))
+            (setq syringe--folds
+                  (assoc-delete-all (syringe-thread-id thread)
+                                    syringe--folds)))
+          (when-let* (((eq (plist-get change :kind) 'commits))
+                      (told (plist-get (syringe--forge 'words) :told)))
+            (syringe--tell-robot 'version told)))))
     (setq syringe--changes (nreverse syringe--changes))))
 
 (defun syringe--unseen ()

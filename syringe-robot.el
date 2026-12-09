@@ -153,6 +153,17 @@ and TEXT is the whole comment."
            (cons (syringe-conversation-title conversation)
                  (or (syringe-conversation-diff-text conversation) ""))))))
 
+(defun syringe--tell-robot (about text)
+  "Have the robot hear TEXT with the next message that it is sent.
+ABOUT is a symbol that says what TEXT is about.  Of two texts about
+the same thing, the robot hears only the later one."
+  (setq syringe--about
+        (plist-put syringe--about :notes
+                   (append (assq-delete-all
+                            about
+                            (copy-sequence (plist-get syringe--about :notes)))
+                           (list (cons about text))))))
+
 (defun syringe--prompt (conversation text where)
   "Return what to send to the robot for your message TEXT in CONVERSATION.
 Before the message comes what the robot needs to place it.  In a
@@ -163,7 +174,8 @@ answered in it either, and is told what was said.  Later it is that
 the conversation is taken up again, if the robot answered in another
 one in between, and a sentence when the line has moved, changed or
 got lost since the robot last heard of it.  WHERE is where the line
-is now; see `syringe--where'."
+is now; see `syringe--where'.  Before all that comes what
+`syringe--tell-robot' has for the robot."
   (let* ((told (syringe-conversation-told conversation))
          (title (syringe-conversation-title conversation))
          (messages (syringe-conversation-messages conversation))
@@ -211,10 +223,15 @@ moved: it is now %s."
                            (format "The line this conversation is about has \
 changed.  It is now %s and reads:\n%s"
                                    (car where) (cdr where))))))
-             "  "))))
-    (if (string-empty-p about)
+             "  ")))
+         (before (string-join (append (mapcar #'cdr
+                                              (plist-get syringe--about :notes))
+                                      (and (not (string-empty-p about))
+                                           (list about)))
+                              "\n")))
+    (if (string-empty-p before)
         text
-      (concat about "\n\nMy message:\n" text))))
+      (concat before "\n\nMy message:\n" text))))
 
 (defun syringe--ask (conversation text)
   "Send your message TEXT in CONVERSATION to the robot.
@@ -250,7 +267,8 @@ message of a conversation that still exists."
   (syringe--set-state conversation 'thinking)
   (condition-case err
       (let ((where (syringe--where conversation))
-            (session syringe--session))
+            (session syringe--session)
+            (notes (plist-get syringe--about :notes)))
         (unless (eq syringe--session-state 'ready)
           (error "%s" (or syringe--session-error
                           "No review is running; start one with \
@@ -270,7 +288,15 @@ M-x syringe-start")))
                    ;; the conversation it was in last.
                    (setf (syringe-conversation-told conversation) where
                          (syringe-conversation-session conversation) session)
-                   (setq syringe--asked-last conversation))
+                   (setq syringe--asked-last conversation)
+                   ;; It has heard these, and none that came since.  The
+                   ;; review may have been closed in the meantime.
+                   (when (equal session syringe--session)
+                     (setq syringe--about
+                           (plist-put syringe--about :notes
+                                      (seq-difference
+                                       (plist-get syringe--about :notes)
+                                       notes)))))
                  (syringe--answer conversation ok answer)))))
     (error (syringe--answer conversation nil (error-message-string err)))))
 

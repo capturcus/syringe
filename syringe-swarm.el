@@ -523,6 +523,8 @@ line"))))
   "Return the words of Swarm, as `syringe-github-words' returns those of GitHub.
 A pending comment is marked as one that only this computer has."
   '(:site "Swarm" :step "version" :news "new version"
+          :told "The review on Swarm has a new version.  Once I have \
+unshelved it, the files are as that version has them."
           :pending "pending (local)" :pending-face syringe-thread-local))
 
 (defun syringe-swarm-chosen ()
