@@ -22,8 +22,9 @@
 
 ;; Nothing here reaches other people before `syringe-submit-review':
 ;; a comment is saved in your pending review, which GitHub shows only
-;; to you.  Resolving a thread is the exception.  After everything that
-;; is written, the pull request is loaded again.
+;; to you.  Resolving a thread is the exception, and so is a change of
+;; a task on Swarm.  After everything that is written, the pull request
+;; is loaded again.
 
 (defun syringe--pending-review ()
   "Return the name of your pending review, starting one if you have none.
@@ -356,13 +357,17 @@ On a thread that is not saved yet, give the thread up."
 
 (defun syringe-resolve-thread ()
   "Resolve the thread at point or under the current line, or reopen it.
-This takes effect on GitHub at once."
+This takes effect on GitHub at once.  Swarm has no resolved threads;
+see `syringe-advance-task'."
   (interactive)
   (let* ((thread (or (syringe--thread-here)
                      (user-error "There is no thread here")))
          (resolve (not (syringe-thread-resolved thread))))
     (when (syringe--draft-p thread)
       (user-error "This thread is not saved yet"))
+    (when (syringe--thread-task thread)
+      (user-error "On Swarm a thread has a task in place of this; see \
+`syringe-advance-task'"))
     (syringe--forge 'resolve syringe--root (syringe-thread-id thread) resolve)
     ;; GitHub does not tell who reopened a thread; note here that it
     ;; was you, so that it is no news.
@@ -371,6 +376,63 @@ This takes effect on GitHub at once."
                         :value (list resolve (syringe-thread-outdated thread))
                         :seen nil))
     (syringe--github-load)))
+
+(defun syringe--set-task (next)
+  "Give the comment at point the task state that the function NEXT chooses.
+That is the comment at point, or the first comment of the thread at
+point or under the current line.  NEXT gets the state that the task
+has, see `syringe-comment', and returns the new one.  This takes
+effect on Swarm at once."
+  (let* ((thread (syringe--thread-here))
+         (comment (or (and (derived-mode-p 'syringe-github-mode)
+                           (get-text-property (pos-bol) 'syringe-comment))
+                      (and thread (car (syringe-thread-comments thread)))
+                      (user-error "There is no comment here")))
+         (state (funcall next
+                         (or (syringe-comment-task comment)
+                             (user-error "Only Swarm has tasks; see \
+`syringe-resolve-thread'")))))
+    (syringe--forge 'task syringe--root (syringe-comment-id comment) state)
+    ;; Swarm does not tell who changed a task; note here that it was
+    ;; you, so that it is no news.
+    (when (and thread (eq comment (car (syringe-thread-comments thread))))
+      (syringe--see (list :slot :threads
+                          :id (syringe-thread-id thread)
+                          :value (list state (syringe-thread-outdated thread))
+                          :seen nil)))
+    (syringe--github-load)))
+
+(defun syringe-advance-task ()
+  "Move the task of the comment at point a step on, on Swarm.
+A comment that is no task becomes an open one, an open task becomes
+addressed, and an addressed one verified.  A thread whose first
+comment is a verified task is folded and skipped as a resolved thread
+is on GitHub.  See `syringe--set-task' for which comment is meant."
+  (interactive)
+  (syringe--set-task
+   (lambda (task)
+     (pcase task
+       ('comment 'open)
+       ('open 'addressed)
+       ('addressed 'verified)
+       (_ (user-error "This task is verified already"))))))
+
+(defun syringe-reopen-task ()
+  "Make the task of the comment at point an open one again, on Swarm.
+See `syringe--set-task' for which comment is meant."
+  (interactive)
+  (syringe--set-task
+   (lambda (task)
+     (if (memq task '(addressed verified))
+         'open
+       (user-error "Only a task that is addressed or verified can be \
+reopened")))))
+
+(defun syringe-toggle-task ()
+  "Make the comment at point a task, or a task a plain comment, on Swarm.
+See `syringe--set-task' for which comment is meant."
+  (interactive)
+  (syringe--set-task (lambda (task) (if (eq task 'comment) 'open 'comment))))
 
 (defun syringe-browse-thread ()
   "Open the comment at point in the browser.

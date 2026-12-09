@@ -613,6 +613,21 @@ With a comment that starts a thread, delete the pending answers to it."
                                        (plist-get this :thread))))
                (syringe-swarm--pending directory))))
 
+(defun syringe-swarm-task (directory comment state)
+  "Give COMMENT the task state STATE, from the workspace at DIRECTORY.
+STATE is `comment', for no task, `open', `addressed' or `verified'.
+This takes effect on Swarm at once.  A pending comment, which Swarm
+does not have, can only be made an open task or none."
+  (if (not (string-prefix-p "pending" comment))
+      (syringe-swarm--call directory "PATCH"
+                           (format "/api/v9/comments/%s" comment)
+                           (list (format "taskState=%s" state)))
+    (unless (memq state '(comment open))
+      (user-error "This comment is not submitted yet, so nobody can have \
+addressed it"))
+    (syringe-swarm--update directory comment
+                           (lambda (this) (plist-put this :task state)))))
+
 (defun syringe-swarm--newest ()
   "Signal an error if the workspace does not have the newest version.
 That is the newest version of the review on Swarm that is loaded.
