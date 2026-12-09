@@ -4,7 +4,8 @@
 
 ;; Part of syringe; see syringe.el.
 ;;
-;; This part writes to GitHub: comments, and what is done with a thread.
+;; This part writes to GitHub, and to Swarm in a review of a Perforce
+;; workspace: comments, and what is done with a thread.
 
 ;;; Code:
 
@@ -25,7 +26,9 @@
 ;; is written, the pull request is loaded again.
 
 (defun syringe--pending-review ()
-  "Return the name of your pending review, starting one if you have none."
+  "Return the name of your pending review, starting one if you have none.
+Only GitHub has pending reviews.  A review on Swarm always has a name
+here, its number."
   (or (plist-get syringe--pull-request :review)
       (let ((review (syringe--forge 'start-review syringe--root
                                     (plist-get syringe--pull-request :id))))
@@ -213,10 +216,15 @@ of a change.  On any other line of a changed file you are asked
 whether to go on with a comment on the whole file.  That one is
 pending like any other, and once it is saved it sits under the first
 line of the file.  A file that the pull request does not change takes
-no comment at all."
+no comment at all.
+
+Swarm takes a comment on every line of a file of the review, and on
+its newest version only.  So the file must be as that version has
+it: with an older version unshelved, or with changes of your own in
+the file, the line takes no comment."
   (interactive)
   (syringe--pull-loaded)
-  (unless (stringp (plist-get syringe--about :kind))
+  (when (eq (plist-get syringe--about :kind) 'unstaged)
     (user-error "A comment goes on a commit of the pull request, and this \
 review is of changes that are not committed"))
   (let ((thread
@@ -254,8 +262,11 @@ instead? ")))
        (t
         (setf (syringe-thread-id thread)
               (format "draft %d" (cl-incf syringe--draft-count))
+              ;; A review of a Perforce workspace belongs to no commit;
+              ;; there the comment is on the newest version.
               (syringe-thread-commit thread)
-              (plist-get syringe--about :commit)
+              (or (plist-get syringe--about :commit)
+                  (format "%s" (plist-get syringe--pull-request :head)))
               (syringe-thread-whole thread) (eq shows 'file)
               ;; A comment on the whole file has no line to be out of
               ;; date.
@@ -275,7 +286,9 @@ It becomes a reply in its thread, or the first comment of a thread
 that you started with `syringe-add-comment', or the new text of a comment
 that you are editing.  GitHub keeps it in your pending review, which
 only you see, until `syringe-submit-review'.  If GitHub refuses, the
-text stays where it is and the reason is shown."
+text stays where it is and the reason is shown.  Swarm has no pending
+reviews: in a review on Swarm the comment is kept on this computer
+until then."
   (interactive)
   (pcase-let* ((`(,thread ,start ,end)
                 (or (syringe--input)
@@ -408,7 +421,11 @@ Until then the popup shows the summary wherever the cursor goes,
 of dots do not open and no new dot can be made.
 
 If a summary is being typed already, it keeps its text and gets the
-new verdict."
+new verdict.
+
+On Swarm the verdict is a vote, and the summary becomes a comment on
+the review.  Your pending comments, which only this computer has
+until now, are sent first; see `syringe-swarm-submit'."
   (interactive)
   (syringe--pull-loaded)
   ;; The command ends here and the keys of the popup do the rest.  It
@@ -437,11 +454,13 @@ on other people see the comments."
     (when (y-or-n-p (format "Submit %d comment%s as \"%s\"? "
                             count (if (= count 1) "" "s")
                             (syringe--verdict-words verdict)))
-      (syringe-github-submit syringe--root
-                             (plist-get syringe--pull-request :id)
-                             (plist-get syringe--pull-request :review)
-                             verdict summary)
-      (syringe--github-load))))
+      ;; What was sent before a failure is on the site all the same.
+      (unwind-protect
+          (syringe--forge 'submit syringe--root
+                          (plist-get syringe--pull-request :id)
+                          (plist-get syringe--pull-request :review)
+                          verdict summary)
+        (syringe--github-load)))))
 
 (defun syringe-summary-give-up ()
   "Give up the review whose summary is typed in this buffer.

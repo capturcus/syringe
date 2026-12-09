@@ -121,6 +121,11 @@ comes from the state of the thread, or from `syringe-dim'."
   "Face of the word that marks a comment of yours as not submitted yet."
   :foreground "orange")
 
+(syringe--face syringe-thread-local
+  "Face of the words that mark a comment of yours that is not submitted yet,
+when only this computer has it: Swarm keeps no pending comments."
+  :foreground "LimeGreen")
+
 (syringe--face syringe-thread-news
   "Face of what tells of a change of a pull request that you have not seen."
   :foreground "magenta" :weight bold)

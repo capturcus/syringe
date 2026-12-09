@@ -5,7 +5,10 @@
 ;; Part of syringe; see syringe.el.
 ;;
 ;; This part reaches Swarm, where a change in a Perforce workspace is
-;; reviewed; see `syringe--forge'.
+;; reviewed; see `syringe--forge'.  Swarm has no pending comments:
+;; whatever it has, everybody sees.  So your pending comments are kept
+;; here, in a file next to the saved reviews, and go to Swarm when you
+;; submit them.
 
 ;;; Code:
 
@@ -81,6 +84,20 @@ Signal an error with the reason if Swarm refused or did not answer."
                                         .details)))
                      "  "))))
           (t answer))))
+
+(defun syringe-swarm--call (directory method path &optional data)
+  "Send a request to the Swarm of DIRECTORY and return the JSON of the answer.
+See `syringe-swarm--args' for METHOD, PATH and DATA.  Signal an error
+with the reason if Swarm refuses."
+  (with-temp-buffer
+    (when (stringp data)
+      (insert data))
+    (let ((coding-system-for-write 'utf-8)
+          (coding-system-for-read 'utf-8))
+      (apply #'call-process-region (point-min) (point-max)
+             syringe-curl-program t t nil
+             (syringe-swarm--args directory method path data)))
+    (syringe-swarm--answer (buffer-string))))
 
 (defun syringe-swarm--later (directory path on-done)
   "Ask the Swarm of DIRECTORY for PATH and return at once.
@@ -249,8 +266,8 @@ It is a property list as `syringe-github--pull-request' returns one,
 for the workspace at DIRECTORY.  :id and :review are its number,
 :head is the number of its newest version, and each of :commits is
 a version, (NUMBER . WHO) with the number as a string.  The comments
-on its description are among :comments.  It has these properties
-too:
+on its description are among :comments, and your pending comments
+are in it.  It has these properties too:
 
   :versions  the changelists that keep its versions, the first
              version first
@@ -316,6 +333,7 @@ too:
            :threads (mapcar (lambda (group)
                               (syringe-swarm--thread group paths head url))
                             (alist-get t groups)))))
+      (syringe-swarm--put-pending directory pull)
       ;; A thread is outdated when its line is gone.  A thread of a
       ;; version that the workspace does not have yet is not: its line
       ;; has not come yet.
@@ -352,6 +370,149 @@ for the failure."
              (syringe-swarm--comments directory number .lastSeen all
                                       on-done))))))))
 
+;;;; Swarm: your pending comments
+
+(defun syringe-swarm--pending-file (directory)
+  "Return the file with your pending comments in the workspace at DIRECTORY."
+  (expand-file-name "pending.eld"
+                    (expand-file-name "swarm"
+                                      (syringe-p4-directory directory))))
+
+(defun syringe-swarm--pending (directory &optional review)
+  "Return your pending comments in the workspace at DIRECTORY, the oldest first.
+With REVIEW, return only those of that review.  Each is a property
+list:
+
+  :id      a name that is made up here; it starts with \"pending\"
+  :review  the number of its review
+  :body    its text
+  :time    when it was written
+  :task    `open' if it is to be a task
+  :thread  the name of the thread that it answers, or nil if it
+           starts a thread
+
+One that starts a thread has also :path, :side and :line, the place
+as `syringe-thread' has it, :reads and :above, the line as it reads
+and the lines above it, and :version, the version of the review that
+it was written on."
+  (let ((all (syringe--read-data (syringe-swarm--pending-file directory))))
+    (if review
+        (seq-filter (lambda (comment) (eql review (plist-get comment :review)))
+                    all)
+      all)))
+
+(defun syringe-swarm--keep (directory comments)
+  "Save COMMENTS as your pending comments in the workspace at DIRECTORY."
+  (syringe--write-data (syringe-swarm--pending-file directory) comments))
+
+(defun syringe-swarm--add (directory comment)
+  "Add COMMENT to your pending comments in the workspace at DIRECTORY.
+COMMENT is a property list that has no :id and no :time yet."
+  (syringe-swarm--keep
+   directory
+   (append (syringe-swarm--pending directory)
+           (list (append (list :id (format-time-string "pending %s.%6N")
+                               :time (format-time-string "%FT%TZ" nil t))
+                         comment)))))
+
+(defun syringe-swarm--update (directory comment change)
+  "Put your pending comment with the name COMMENT through the function CHANGE.
+CHANGE gets the comment and returns what to keep in its place, or
+nil to keep it no longer."
+  (syringe-swarm--keep
+   directory
+   (delq nil (mapcar (lambda (this)
+                       (if (equal comment (plist-get this :id))
+                           (funcall change this)
+                         this))
+                     (syringe-swarm--pending directory)))))
+
+(defun syringe-swarm--put-pending (directory pull)
+  "Put your pending comments into PULL, a review of the workspace at DIRECTORY.
+An answer goes to the end of its thread, and a comment that starts a
+thread becomes a thread with the name of the comment.  An answer
+whose thread Swarm has no more stands with the comments on the review."
+  (dolist (pending (syringe-swarm--pending directory (plist-get pull :id)))
+    (let* ((id (plist-get pending :id))
+           (comment (syringe--comment-create
+                     :id id
+                     :author (plist-get pull :viewer)
+                     :body (plist-get pending :body)
+                     :time (plist-get pending :time)
+                     :state 'pending
+                     :task (or (plist-get pending :task) 'comment)
+                     :url (plist-get pull :url)))
+           (left (eq (plist-get pending :side) 'left)))
+      (if-let* ((answers (plist-get pending :thread)))
+          (if-let* ((thread (seq-find (lambda (thread)
+                                        (equal answers
+                                               (syringe-thread-id thread)))
+                                      (plist-get pull :threads))))
+              (setf (syringe-thread-comments thread)
+                    (append (syringe-thread-comments thread) (list comment)))
+            (setf (syringe-comment-note comment)
+                  "answers a thread that is gone")
+            (plist-put pull :comments
+                       (append (plist-get pull :comments) (list comment))))
+        (plist-put
+         pull :threads
+         (append
+          (plist-get pull :threads)
+          (list (syringe--thread-create
+                 :id id
+                 :path (plist-get pending :path)
+                 :side (plist-get pending :side)
+                 :line (plist-get pending :line)
+                 :text (plist-get pending :reads)
+                 :above (plist-get pending :above)
+                 :hunk (and (plist-get pending :line)
+                            (string-join
+                             (append '("@@")
+                                     (mapcar (lambda (line) (concat " " line))
+                                             (reverse
+                                              (plist-get pending :above)))
+                                     (list (concat (if left "-" " ")
+                                                   (plist-get pending :reads))))
+                             "\n"))
+                 :commit (number-to-string (plist-get pending :version))
+                 :comments (list comment)))))))))
+
+(defun syringe-swarm--side (directory file side)
+  "Return the file that has SIDE of FILE in the workspace at DIRECTORY, or nil.
+FILE is one of the :files of a review; see `syringe-swarm--review'.
+For the side `left' that is a copy of the revision that the newest
+version of the review changes, and else the file of the workspace."
+  (let-alist file
+    (if (eq side 'left)
+        (syringe-p4--copy directory (format "%s#%s" .depotFile .rev))
+      (and .path (expand-file-name .path directory)))))
+
+(defun syringe-swarm--place (directory pull thread)
+  "Return the number that the line of THREAD has in the newest version of PULL.
+PULL is a review of the workspace at DIRECTORY.  Swarm counts the
+lines of a file as the newest version of the review has it, and a
+removed line as the revision before it has it.  Signal an error that
+says why if the line cannot take a comment: its file is not in the
+review, the file of the workspace is not as the newest version has
+it, or the line is not there."
+  (let* ((path (syringe-thread-path thread))
+         (side (syringe-thread-side thread))
+         (file (or (seq-find (lambda (file) (equal path (alist-get 'path file)))
+                             (plist-get pull :files))
+                   (user-error "Swarm takes a comment only in a file of the \
+review, and %s is none"
+                               path)))
+         (copy (syringe-swarm--side directory file side)))
+    (unless (or (eq side 'left)
+                (equal (alist-get 'digest file) (syringe-swarm--digest copy)))
+      (user-error "%s is not as version %d of the review has it, and a \
+comment goes on that version: unshelve it, or take your own changes out of \
+the file"
+                  path (plist-get pull :head)))
+    (or (and copy (syringe-swarm--find copy thread))
+        (user-error "The newest version of the review does not have this \
+line"))))
+
 ;;;; Swarm: what a review needs of it
 
 (defun syringe-swarm-name (number)
@@ -359,8 +520,10 @@ for the failure."
   (if number (format "review %d" number) "review"))
 
 (defun syringe-swarm-words ()
-  "Return the words of Swarm, as `syringe-github-words' returns those of GitHub."
-  '(:site "Swarm" :step "version" :news "new version"))
+  "Return the words of Swarm, as `syringe-github-words' returns those of GitHub.
+A pending comment is marked as one that only this computer has."
+  '(:site "Swarm" :step "version" :news "new version"
+          :pending "pending (local)" :pending-face syringe-thread-local))
 
 (defun syringe-swarm-chosen ()
   "Return what the open review shows of Swarm, as `syringe-github-chosen' does.
@@ -389,6 +552,211 @@ Return at once.  Call ON-DONE later with t and the review, see
                                               comments)
                      comments))))))))
 
+(defun syringe-swarm-line (thread)
+  "Return where the comment of THREAD, a draft, goes on Swarm.
+The value is (LINE SIDE nil), as `syringe-github-line' returns it.  A
+comment goes on the newest version of the review only; see
+`syringe-swarm--place'."
+  (list (syringe-swarm--place syringe--root syringe--pull-request thread)
+        (syringe-thread-side thread)
+        nil))
+
+(defun syringe-swarm-shows (_path _line _side)
+  "Return `line': Swarm takes a comment on every line of a file of a review.
+`syringe-swarm-line' has refused the other files by then."
+  'line)
+
+(defun syringe-swarm-add-thread (directory review path line side text)
+  "Keep the comment TEXT as a pending one that starts a thread in REVIEW.
+The thread is about LINE of PATH on SIDE of the diff, as
+`syringe-swarm-line' counts it, or about the whole file if LINE is
+nil.  DIRECTORY is the root of the workspace."
+  (let* ((pull syringe--pull-request)
+         (lines (and line
+                     (with-temp-buffer
+                       (insert-file-contents
+                        (syringe-swarm--side
+                         directory
+                         (seq-find (lambda (file)
+                                     (equal path (alist-get 'path file)))
+                                   (plist-get pull :files))
+                         side))
+                       (syringe--lines)))))
+    (syringe-swarm--add
+     directory
+     (list :review review :body text :path path :side side :line line
+           :reads (and line (aref lines (1- line)))
+           :above (and line
+                       (cl-loop for index from (- line 2)
+                                downto (max 0 (- line 1 syringe--context))
+                                collect (aref lines index)))
+           :version (plist-get pull :head)))))
+
+(defun syringe-swarm-reply (directory review thread text)
+  "Keep the comment TEXT as a pending answer in THREAD of REVIEW.
+DIRECTORY is the root of the workspace."
+  (syringe-swarm--add directory (list :review review :thread thread
+                                      :body text)))
+
+(defun syringe-swarm-edit (directory comment text)
+  "Give COMMENT, a pending comment in the workspace at DIRECTORY, the text TEXT."
+  (syringe-swarm--update directory comment
+                         (lambda (this) (plist-put this :body text))))
+
+(defun syringe-swarm-delete (directory comment)
+  "Delete COMMENT, a pending comment in the workspace at DIRECTORY.
+With a comment that starts a thread, delete the pending answers to it."
+  (syringe-swarm--keep
+   directory
+   (seq-remove (lambda (this)
+                 (member comment (list (plist-get this :id)
+                                       (plist-get this :thread))))
+               (syringe-swarm--pending directory))))
+
+(defun syringe-swarm--newest ()
+  "Signal an error if the workspace does not have the newest version.
+That is the newest version of the review on Swarm that is loaded.
+Nothing is submitted on another version."
+  (let ((head (plist-get syringe--pull-request :head)))
+    (unless (eql head (plist-get syringe--pull-request :have))
+      (user-error "The review is at version %d, and your files are not: \
+unshelve that version, take the diff again, and then submit"
+                  head))))
+
+(defun syringe-swarm-verdicts ()
+  "Return the verdicts that a review on Swarm can be submitted with.
+A verdict is a vote.  The state of a review is for its author to change.
+Signal an error if nothing can be submitted now; see
+`syringe-swarm--newest'."
+  (syringe-swarm--newest)
+  '(vote-up vote-down no-vote))
+
+(defun syringe-swarm--context (pull thread line version answers)
+  "Return where a comment in THREAD of the review PULL is, as Swarm wants it.
+The value is a property list for JSON.  LINE is the number of the
+line, or nil for a comment on the whole file, VERSION the version of
+the review, and ANSWERS the number of the comment that this one
+answers, or nil."
+  (let ((path (syringe-thread-path thread)))
+    (append (list :file (or (car (rassoc path (plist-get pull :paths))) path)
+                  :version version)
+            (and line
+                 (list (if (eq (syringe-thread-side thread) 'left)
+                           :leftLine
+                         :rightLine)
+                       line))
+            (and answers (list :comment answers)))))
+
+(defun syringe-swarm-submit (directory _pull review verdict summary)
+  "Send your pending comments of REVIEW to Swarm, then your vote and SUMMARY.
+DIRECTORY is the root of the workspace.  VERDICT is one of
+`syringe-swarm-verdicts'.  SUMMARY becomes a comment on the review,
+unless it is empty.  Refuse if the workspace does not have the newest
+version of the review.
+
+A comment that starts a thread goes on its line as the newest version
+has it; see `syringe-swarm--place'.  If the line is gone, the comment
+stays pending, and so do the answers to it.  An answer is sent as an
+answer to the first comment of its thread, never to another answer.
+A comment is pending until Swarm has said that it has it, so what a
+failure leaves unsent is sent by the next submit.
+
+Swarm answers a vote that it drops as one that it takes, so the
+review is read again to see whether it has the vote.  What stayed
+pending, and a vote that Swarm did not take, is said in
+`syringe--said'."
+  (let* ((pull syringe--pull-request)
+         (head (plist-get pull :head))
+         (user (nth 1 (syringe-swarm--server directory)))
+         (post (lambda (text context task)
+                 (let-alist (syringe-swarm--call
+                             directory "POST" "/api/v9/comments/"
+                             (json-serialize
+                              (append (list :topic (format "reviews/%d" review)
+                                            :body text)
+                                      (and task (list :taskState "open"))
+                                      (and context (list :context context)))))
+                   (or .comment.id
+                       (error "Swarm did not say that it has the comment")))))
+         (thread (lambda (id)
+                   (seq-find (lambda (thread)
+                               (equal id (syringe-thread-id thread)))
+                             (plist-get pull :threads))))
+         ;; Where each thread is that was sent, as (NAME . CONTEXT).
+         (sent nil)
+         (kept 0)
+         (unvoted nil))
+    ;; A version may have come while the summary was typed.
+    (syringe-swarm--newest)
+    (dolist (pending (syringe-swarm--pending directory review))
+      (let* ((id (plist-get pending :id))
+             (answers (plist-get pending :thread))
+             (context
+              (cond ((assoc answers sent)
+                     (cdr (assoc answers sent)))
+                    (answers
+                     (and-let* ((thread (funcall thread answers))
+                                ((not (string-prefix-p "pending" answers))))
+                       (syringe-swarm--context
+                        pull thread (syringe-thread-line thread)
+                        (string-to-number (syringe-thread-commit thread))
+                        (string-to-number answers))))
+                    (t
+                     (and-let* ((thread (funcall thread id)))
+                       (condition-case nil
+                           (syringe-swarm--context
+                            pull thread
+                            (and (syringe-thread-line thread)
+                                 (syringe-swarm--place directory pull thread))
+                            head nil)
+                         (user-error nil)))))))
+        (if (not context)
+            (setq kept (1+ kept))
+          (let ((number (funcall post (plist-get pending :body) context
+                                 (eq (plist-get pending :task) 'open))))
+            (syringe-swarm--update directory id #'ignore)
+            (unless answers
+              (push (cons id (append context (list :comment number))) sent)
+              ;; Should a later comment fail, the answers to this one
+              ;; know their thread at the next submit.
+              (syringe-swarm--keep
+               directory
+               (mapcar (lambda (this)
+                         (if (equal id (plist-get this :thread))
+                             (plist-put this :thread (number-to-string number))
+                           this))
+                       (syringe-swarm--pending directory))))))))
+    (when-let* ((value (pcase verdict ('vote-up 1) ('vote-down -1))))
+      (condition-case nil
+          (progn
+            ;; The vote is not a part of what Swarm documents; its own
+            ;; page sends this.
+            (syringe-swarm--call directory "POST"
+                                 (format "/reviews/%d/vote/%s"
+                                         review (if (> value 0) "up" "down"))
+                                 (list (concat "user=" user)
+                                       (format "version=%d" head)))
+            (let-alist (syringe-swarm--call directory "GET"
+                                            (format "/api/v9/reviews/%d"
+                                                    review))
+              (let-alist (alist-get (intern user) .review.participants)
+                (setq unvoted (not (eql value .vote.value))))))
+        (error (setq unvoted t))))
+    (unless (string-empty-p summary)
+      (funcall post summary nil nil))
+    (setq syringe--said
+          (and (or unvoted (> kept 0))
+               (string-join
+                (delq nil
+                      (list
+                       (and (> kept 0)
+                            (format "%d of your comments stayed pending: the \
+newest version does not have their lines"
+                                    kept))
+                       (and unvoted
+                            "Swarm did not take your vote: vote on its page")))
+                ".  ")))))
+
 (defun syringe-swarm-description (number)
   "Return sentences that tell the robot of review NUMBER of the open review.
 Return an empty string if Perforce does not say where Swarm is."
@@ -397,7 +765,8 @@ Return an empty string if Perforce does not say where Swarm is."
      (format "  The change is review %d on Swarm, %s/reviews/%d.  The \
 commands \"curl -s -u %s: %s/api/v9/reviews/%d\" and \"curl -s -u %s: \
 '%s/api/v9/comments?topic=reviews/%d&max=500'\" print the review and what \
-people wrote there, as JSON."
+people wrote there, as JSON.  My comments that are not submitted yet are \
+not on Swarm; only I have them."
              number url number user url number user url number))
     (_ "")))
 

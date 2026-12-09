@@ -188,6 +188,11 @@ have seen since stays in the list, marked, until the next load.")
 (defvar syringe--draft-count 0
   "How many drafts were started; it makes their names differ.")
 
+(defvar syringe--said nil
+  "What the last submit could not do, a sentence, or nil.
+The submit of a site sets it, and it is shown when the pull request
+has been loaded again.")
+
 (defconst syringe--view-buffer "*syringe-pull-request*"
   "Name of the buffer that shows the view of the pull request.")
 

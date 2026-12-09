@@ -473,7 +473,8 @@ and the conversations about its comments."
 
 (defun syringe--github-load ()
   "Load the pull request of the review from GitHub, in the background.
-When it has arrived, show it, and say how many changes are unseen."
+When it has arrived, show it, and say how many changes are unseen,
+and what the last submit could not do."
   (when syringe--pull-number
     (let ((file syringe--file)
           (number syringe--pull-number))
@@ -493,9 +494,10 @@ When it has arrived, show it, and say how many changes are unseen."
                               (mapcar #'car (plist-get pull :commits))))
              (syringe--github-show)
              (syringe--save)
-             (message "Syringe: %s has %d unseen changes"
-                      (syringe--forge 'name number)
-                      (length (syringe--unseen))))))))))
+             (message "Syringe: %s has %d unseen changes%s"
+                      (syringe--forge 'name number) (length (syringe--unseen))
+                      (if syringe--said (concat ".  " syringe--said) ""))
+             (setq syringe--said nil))))))))
 
 (defun syringe--github-find ()
   "Ask GitHub which pull requests have the commit of the review; take one.
