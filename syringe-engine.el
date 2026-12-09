@@ -57,6 +57,15 @@ To choose the model, add \"--model\" and its name."
   :type '(repeat string)
   :group 'syringe)
 
+(defcustom syringe-copilot-perforce-args
+  '("--allow-tool=shell(p4:*)" "--allow-tool=shell(curl)")
+  "More arguments for a run of Copilot in a review of a Perforce workspace.
+The default lets the robot run p4 and curl, which is how it reads the
+workspace and the review on Swarm.  Both programs can also write:
+that the robot does not is a rule of `syringe-brief' only."
+  :type '(repeat string)
+  :group 'syringe)
+
 (defun syringe-engine-new-session ()
   "Return a new session: a random UUID, which Copilot wants as the name."
   (format "%08x-%04x-4%03x-%04x-%06x%06x"
@@ -99,6 +108,8 @@ answer, or with nil and the reason it failed."
                                   "--session-id" session
                                   "--output-format" "json")
                             syringe-copilot-args
+                            (and (eq (syringe--system) 'p4)
+                                 syringe-copilot-perforce-args)
                             (list "-p" prompt))
            :connection-type 'pipe
            :coding 'utf-8
