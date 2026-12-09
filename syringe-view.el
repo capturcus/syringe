@@ -93,8 +93,8 @@ thread.  TYPED is as for `syringe--insert-thread'."
                                    'syringe-item "pull request"
                                    'syringe-change change)))
          (commit nil))
-    (funcall whole (format "Pull request #%d: %s"
-                           syringe--pull-number (plist-get pull :title))
+    (funcall whole (format "%s: %s"
+                           (syringe--pull-title) (plist-get pull :title))
              'syringe-title)
     (funcall whole (format "%s  by %s  %s"
                            (plist-get pull :state) (plist-get pull :author)
@@ -131,8 +131,7 @@ thread.  TYPED is as for `syringe--insert-thread'."
         (unless (equal commit (syringe-thread-commit thread))
           (setq commit (syringe-thread-commit thread))
           (funcall whole "")
-          (funcall whole (concat "commit " (syringe--commit-name commit))
-                   'syringe-title))
+          (funcall whole (syringe--commit-name commit) 'syringe-title))
         (syringe--insert (propertize (concat rule "\n") 'face 'syringe-rule)
                          'syringe-item id 'syringe-thread thread)
         (syringe--insert (propertize (concat (syringe--thread-title thread)
@@ -155,8 +154,7 @@ thread.  TYPED is as for `syringe--insert-thread'."
 (defun syringe--show-view (filter)
   "Show the view of the pull request in the selected window, with FILTER.
 See `syringe--filter'."
-  (unless syringe--pull-request
-    (user-error "No pull request is loaded"))
+  (syringe--pull-loaded)
   (pop-to-buffer-same-window (get-buffer-create syringe--view-buffer))
   (unless (derived-mode-p 'syringe-github-mode)
     (syringe-github-mode))
@@ -248,7 +246,7 @@ commit the thread was started on.  On a link, go where it leads."
            (place (syringe--thread-in-code thread)))
       (unless place
         (user-error "The code that is checked out does not have the line of \
-this thread; the thread was started on commit %s"
+this thread; the thread was started on %s"
                     (syringe--commit-name (syringe-thread-commit thread))))
       (syringe--go-to-code place))))
 

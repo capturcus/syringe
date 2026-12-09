@@ -45,6 +45,16 @@ There is a pair for every width that the lines were counted for.")
   "Return your login on GitHub."
   (plist-get syringe--pull-request :viewer))
 
+(defun syringe--pull-loaded ()
+  "Signal an error if the pull request of the review is not loaded."
+  (unless syringe--pull-request
+    (user-error "No %s is loaded" (syringe--forge 'name nil))))
+
+(defun syringe--pull-title ()
+  "Return the name of the pull request of the review, as a line starts with it."
+  (let ((name (syringe--forge 'name syringe--pull-number)))
+    (concat (upcase (substring name 0 1)) (substring name 1))))
+
 (defun syringe--threads ()
   "Return the threads of the pull request, the drafts last."
   (append (plist-get syringe--pull-request :threads) syringe--drafts))
@@ -68,24 +78,19 @@ THREAD is nil for a general comment and for the summary of a review."
            collect comment))
 
 (defun syringe--commit-name (commit)
-  "Return the short name and the subject of COMMIT of the pull request."
-  (format "%s %s"
+  "Return what COMMIT of the pull request is, its short name and its subject."
+  (format "%s %s %s"
+          (plist-get (syringe--forge 'words) :step)
           (substring commit 0 (min 7 (length commit)))
           (or (cdr (assoc commit (plist-get syringe--pull-request :commits)))
               "(not a commit of the pull request any more)")))
 
 (defun syringe--pull-description ()
-  "Return a sentence that tells the robot of the pull request of the review.
+  "Return sentences that tell the robot of the pull request of the review.
 Return an empty string if the review has none."
-  (if (not syringe--pull-number)
-      ""
-    (format "  The change is part of pull request #%d on GitHub.  The \
-commands \"gh pr view %d --comments\" and \"gh api \
-repos/{owner}/{repo}/pulls/%d/comments\" print what people wrote there.  My \
-comments that are not submitted yet are in my pending review, which only I \
-see; \"gh api repos/{owner}/{repo}/pulls/%d/reviews\" lists the reviews."
-            syringe--pull-number syringe--pull-number syringe--pull-number
-            syringe--pull-number)))
+  (if syringe--pull-number
+      (syringe--forge 'description syringe--pull-number)
+    ""))
 
 (defun syringe--thread-title (thread)
   "Return where THREAD is, such as \"src/main.c:42\".
@@ -264,9 +269,9 @@ hand any more."
       ('resolved (format "resolved by %s" who))
       ('reopened "reopened")
       ('outdated "outdated")
-      ('commits "new commits")
+      ('commits (plist-get (syringe--forge 'words) :news))
       ('described "the title or the description was edited")
-      (state (format "the pull request is %s now" state)))))
+      (state (format "the %s is %s now" (syringe--forge 'name nil) state)))))
 
 (defun syringe--folded-p (thread)
   "Return non-nil if THREAD is shown folded, in one line.
@@ -325,11 +330,11 @@ Signal an error on a line that is being typed."
                    (syringe-comment-author comment)
                    (if thread
                        (syringe--thread-title thread)
-                     "the pull request")))
+                     (concat "the " (syringe--forge 'name nil)))))
           (thread
            (format "the thread on %s" (syringe--thread-title thread)))
           ((get-text-property (pos-bol) 'syringe-item)
-           (format "pull request #%d" syringe--pull-number))
+           (syringe--forge 'name syringe--pull-number))
           (t (user-error "A dot cannot sit on a line that you are typing")))))
 
 (defun syringe--show-status ()
@@ -350,8 +355,8 @@ many of your comments are pending."
             (when (re-search-forward "^diff --git " nil 'move)
               (goto-char (pos-bol)))
             (insert (propertize
-                     (format "Pull request #%d: %s  (%d unseen, %d pending)\n"
-                             syringe--pull-number
+                     (format "%s: %s  (%d unseen, %d pending)\n"
+                             (syringe--pull-title)
                              (plist-get syringe--pull-request :title)
                              (length (syringe--unseen))
                              (length (syringe--pending-comments)))
@@ -394,15 +399,15 @@ When it has arrived, show it, and say how many changes are unseen."
   (when syringe--pull-number
     (let ((file syringe--file)
           (number syringe--pull-number))
-      (syringe-github-load
-       syringe--root number
+      (syringe--forge
+       'load syringe--root number
        (lambda (ok pull)
          ;; The review may have been closed in the meantime.
          (when (and (equal file syringe--file)
                     (eql number syringe--pull-number))
            (if (not ok)
-               (message "Syringe: pull request #%d could not be loaded: %s"
-                        number pull)
+               (message "Syringe: %s could not be loaded: %s"
+                        (syringe--forge 'name number) pull)
              (setq syringe--pull-request pull)
              (syringe--note-changes)
              (setq syringe--seen
@@ -410,8 +415,9 @@ When it has arrived, show it, and say how many changes are unseen."
                               (mapcar #'car (plist-get pull :commits))))
              (syringe--github-show)
              (syringe--save)
-             (message "Syringe: pull request #%d has %d unseen changes"
-                      number (length (syringe--unseen))))))))))
+             (message "Syringe: %s has %d unseen changes"
+                      (syringe--forge 'name number)
+                      (length (syringe--unseen))))))))))
 
 (defun syringe--github-find ()
   "Ask GitHub which pull requests have the commit of the review; take one.
@@ -424,8 +430,8 @@ that the review has.  The answer comes in the background."
                    (unless (eql number syringe--pull-number)
                      (syringe--choose-pull-request number))
                    (syringe--github-load)))))
-    (syringe-github-find
-     syringe--root (plist-get syringe--about :commit)
+    (syringe--forge
+     'find syringe--root (plist-get syringe--about :commit)
      (lambda (found)
        (cond ((or (null found) (assq syringe--pull-number found))
               (funcall take syringe--pull-number))
@@ -478,7 +484,7 @@ Interactively, ask for the number; RET alone means none."
 That is the pull request that this repository last showed, if the
 commit of the review is known to be one of its commits.  Else GitHub
 is asked which pull requests have the commit."
-  (let* ((chosen (syringe--read-data (syringe--github-file "chosen.eld")))
+  (let* ((chosen (syringe--forge 'chosen))
          (number (plist-get chosen :number)))
     (unless (plist-get chosen :off)
       (when number
@@ -490,12 +496,9 @@ is asked which pull requests have the commit."
 
 (defun syringe--github-refresh ()
   "Load the pull request of the review again, or look for one if it has none."
-  (cond (syringe--pull-number
-         (syringe--github-load))
-        ((not (plist-get (syringe--read-data
-                          (syringe--github-file "chosen.eld"))
-                         :off))
-         (syringe--github-find))))
+  (if syringe--pull-number
+      (syringe--github-load)
+    (syringe--github-open)))
 
 (provide 'syringe-github)
 ;;; syringe-github.el ends here

@@ -38,9 +38,7 @@ Rules:
   something or to write it down, add it to the end of that file, and
   create the file if it is not there.  You may read any file and run
   read-only commands to find things out.
-- Never change anything on GitHub.  You may read the pull request and
-  its comments with the gh program.  Do not post, edit, resolve or
-  delete a comment, and do not approve or merge.
+- %s
 - Refer to code as path:line, for example src/main.c:42, with the path
   relative to the root of the repository and the line numbers of the
   files as they are now.  I can jump to such a reference.
@@ -59,8 +57,9 @@ Now read the change and the code around it, so that you are ready for
 questions.  Read all of the change, in several steps if it is long.
 Then reply with the single word: ready"
   "What the robot is told when a review starts.
-%s stands for a sentence that says how to see the change under review;
-see `syringe--vc'.
+The first %s stands for the sentences that say how to see the change
+under review, and the second for the rule about the site that the
+change is reviewed on; see `syringe--vc' and `syringe--forge'.
 Every conversation is held in the robot session that read this, so
 it works as the system prompt.  A change here applies to the next
 review, not to the running one."
@@ -88,7 +87,8 @@ review, not to the running one."
                                               (plist-get syringe--about :kind)
                                               (plist-get syringe--about
                                                          :against))
-                               (syringe--pull-description)))
+                               (syringe--pull-description))
+                       (syringe--forge 'rule))
                syringe--root
                #'ignore
                (lambda (ok text)
@@ -126,8 +126,9 @@ and TEXT is the whole comment."
   (let ((dot (syringe--live-dot (syringe-conversation-code-dot conversation)))
         (item (syringe-conversation-item conversation)))
     (cond (item
-           (cons (format "%s on GitHub (%s)"
+           (cons (format "%s on %s (%s)"
                          (syringe-conversation-title conversation)
+                         (plist-get (syringe--forge 'words) :site)
                          (or (syringe--item-url item)
                              "it is not there any more"))
                  (if-let* ((comment (syringe--item-comment item)))

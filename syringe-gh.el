@@ -13,24 +13,13 @@
 ;;;; GitHub: the gh program
 
 ;; The rest of syringe reaches GitHub through the functions of this
-;; file only, and they reach it through the GitHub CLI:
+;; file only, by way of `syringe--forge', which lists them.  They
+;; reach GitHub through the GitHub CLI.  The ones that change
+;; something on GitHub return when it is done, and signal an error
+;; with what GitHub said if it refused.  There is one that only GitHub
+;; needs:
 ;;
-;;   (syringe-github-find DIRECTORY COMMIT ON-DONE)
-;;       Look for the pull requests that have COMMIT.  Return at once.
-;;       Call ON-DONE later with a list of (NUMBER . TITLE).
-;;   (syringe-github-load DIRECTORY NUMBER ON-DONE)
-;;       Load pull request NUMBER.  Return at once.  Call ON-DONE later
-;;       with t and the pull request, or with nil and the reason for
-;;       the failure.
 ;;   (syringe-github-start-review DIRECTORY PULL)
-;;   (syringe-github-add-thread DIRECTORY REVIEW PATH LINE SIDE TEXT)
-;;   (syringe-github-reply DIRECTORY REVIEW THREAD TEXT)
-;;   (syringe-github-edit DIRECTORY COMMENT TEXT)
-;;   (syringe-github-delete DIRECTORY COMMENT)
-;;   (syringe-github-resolve DIRECTORY THREAD RESOLVE)
-;;   (syringe-github-submit DIRECTORY PULL REVIEW VERDICT SUMMARY)
-;;       Change something on GitHub.  Return when it is done, and
-;;       signal an error with what GitHub said if it refused.
 ;;
 ;; DIRECTORY is in the repository; gh works out from it which
 ;; repository on GitHub is meant.
@@ -300,6 +289,25 @@ of threads.  The properties:
                          .data.repository.pullRequest.reviewThreads.nodes)))
                     pages)))))
 
+(defun syringe-github-name (number)
+  "Return what GitHub calls a pull request, with its NUMBER if that is non-nil."
+  (if number (format "pull request #%d" number) "pull request"))
+
+(defun syringe-github-words ()
+  "Return the words that differ between GitHub and Swarm, as a property list.
+:site is the name of the site.  :step is what a pull request is made
+of, and :news says that it has more of them; :told is what the robot
+hears of that, or nil.  :pending marks a comment that is not
+submitted yet, in the face :pending-face."
+  '(:site "GitHub" :step "commit" :news "new commits"
+          :pending "pending" :pending-face syringe-thread-pending))
+
+(defun syringe-github-chosen ()
+  "Return what the reviews of this repository show of GitHub.
+That is (:number NUMBER) for the pull request that was shown last,
+\(:off t) if you turned GitHub off, and nil if nothing is known yet."
+  (syringe--read-data (syringe--github-file "chosen.eld")))
+
 (defun syringe-github-find (directory commit on-done)
   "Look for the pull requests that have COMMIT, from DIRECTORY.
 Return at once.  Call ON-DONE later with a list of (NUMBER . TITLE).
@@ -410,12 +418,16 @@ body:$text}){pullRequestReviewComment{id}}"
            (if resolve "resolveReviewThread" "unresolveReviewThread"))
    :thread "ID!" thread))
 
+(defun syringe-github-verdicts ()
+  "Return the verdicts that a review on GitHub can be submitted with."
+  '(comment approve request-changes))
+
 (defun syringe-github-submit (directory pull review verdict summary)
   "Submit the pending review REVIEW of the pull request PULL.
-VERDICT is `comment', `approve' or `request-changes', and SUMMARY the
-text that goes with it, which may be empty.  With REVIEW nil there
-are no pending comments, and a review is made that has only the
-verdict and the summary."
+VERDICT is one of `syringe-github-verdicts', and SUMMARY the text
+that goes with it, which may be empty.  With REVIEW nil there are no
+pending comments, and a review is made that has only the verdict and
+the summary."
   (let ((event (upcase (string-replace "-" "_" (symbol-name verdict))))
         (summary (and (not (string-empty-p summary)) summary)))
     (syringe-github--made
@@ -435,6 +447,21 @@ body:$summary}){pullRequestReview{id}}"
         :event "PullRequestReviewEvent!" event
         :summary "String" summary))
      'pullRequestReview "it submitted no review")))
+
+(defun syringe-github-description (number)
+  "Return sentences that tell the robot of pull request NUMBER."
+  (format "  The change is part of pull request #%d on GitHub.  The \
+commands \"gh pr view %d --comments\" and \"gh api \
+repos/{owner}/{repo}/pulls/%d/comments\" print what people wrote there.  My \
+comments that are not submitted yet are in my pending review, which only I \
+see; \"gh api repos/{owner}/{repo}/pulls/%d/reviews\" lists the reviews."
+          number number number number))
+
+(defun syringe-github-rule ()
+  "Return the rule of the robot about GitHub."
+  "Never change anything on GitHub.  You may read the pull request and
+  its comments with the gh program.  Do not post, edit, resolve or
+  delete a comment, and do not approve or merge.")
 
 (provide 'syringe-gh)
 ;;; syringe-gh.el ends here

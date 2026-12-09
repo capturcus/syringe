@@ -180,11 +180,15 @@ without news."
                                        (syringe--age
                                         (syringe-comment-time comment)))
                                'face (or face 'syringe-dim))
-                   (unless (memq state '(nil submitted))
-                     (propertize (format "  %s" state)
-                                 'face (if (eq state 'pending)
-                                           'syringe-thread-pending
-                                         face)))
+                   (pcase state
+                     ((or 'nil 'submitted) nil)
+                     ;; Where the comment is kept until it is submitted
+                     ;; differs, and so does the mark.
+                     ('pending
+                      (let ((words (syringe--forge 'words)))
+                        (propertize (concat "  " (plist-get words :pending))
+                                    'face (plist-get words :pending-face))))
+                     (_ (propertize (format "  %s" state) 'face face)))
                    (when change
                      (propertize (concat "  " (syringe--change-label change))
                                  'face (syringe--news-face change)))

@@ -27,8 +27,8 @@
 (defun syringe--pending-review ()
   "Return the name of your pending review, starting one if you have none."
   (or (plist-get syringe--pull-request :review)
-      (let ((review (syringe-github-start-review
-                     syringe--root (plist-get syringe--pull-request :id))))
+      (let ((review (syringe--forge 'start-review syringe--root
+                                    (plist-get syringe--pull-request :id))))
         (setq syringe--pull-request
               (plist-put syringe--pull-request :review review))
         review)))
@@ -72,7 +72,7 @@ place, or the line before the place if nothing came."
           (cons landed t)
         (cons (+ line shift) nil)))))
 
-(defun syringe--pull-shows (path line side)
+(defun syringe-github-shows (path line side)
   "Return what the changes of the pull request show of LINE of PATH.
 That is `line' if they show the line, `file' if they show only other
 lines of the file, and nil if they do not change the file.  GitHub
@@ -115,7 +115,7 @@ then the one to say."
                             'file))))
           shows)))))
 
-(defun syringe--github-line (thread)
+(defun syringe-github-line (thread)
   "Return where the comment of THREAD, a draft, goes on GitHub.
 The value is (LINE SIDE OUTDATED).  GitHub counts a line in the
 newest commit of the pull request, and a removed line in the code
@@ -171,13 +171,13 @@ so, with the line as it was.  If GitHub refuses the line, say why and
 offer to make it a comment on the whole file.  A draft that was
 started as a comment on the whole file is saved as one."
   (if (syringe-thread-whole thread)
-      (syringe-github-add-thread syringe--root (syringe--pending-review)
-                                 (syringe-thread-path thread) nil nil text)
-    (pcase-let ((`(,line ,side ,outdated) (syringe--github-line thread))
+      (syringe--forge 'add-thread syringe--root (syringe--pending-review)
+                      (syringe-thread-path thread) nil nil text)
+    (pcase-let ((`(,line ,side ,outdated) (syringe--forge 'line thread))
                 (path (syringe-thread-path thread)))
       (condition-case err
-          (syringe-github-add-thread
-           syringe--root (syringe--pending-review) path line side
+          (syringe--forge
+           'add-thread syringe--root (syringe--pending-review) path line side
            (if outdated
                (format "(Outdated: this is about a line %s: `%s`)\n\n%s"
                        (format (if (eq (syringe-thread-side thread) 'left)
@@ -191,8 +191,8 @@ started as a comment on the whole file is saved as one."
          (unless (y-or-n-p (format "%s  Comment on the whole file instead? "
                                    (error-message-string err)))
            (signal (car err) (cdr err)))
-         (syringe-github-add-thread syringe--root (syringe--pending-review)
-                                    path nil nil text))))))
+         (syringe--forge 'add-thread syringe--root (syringe--pending-review)
+                         path nil nil text))))))
 
 (defun syringe-add-comment ()
   "Start a comment on the current line of the diff or of a file of the review.
@@ -215,8 +215,7 @@ pending like any other, and once it is saved it sits under the first
 line of the file.  A file that the pull request does not change takes
 no comment at all."
   (interactive)
-  (unless syringe--pull-request
-    (user-error "No pull request is loaded"))
+  (syringe--pull-loaded)
   (unless (stringp (plist-get syringe--about :kind))
     (user-error "A comment goes on a commit of the pull request, and this \
 review is of changes that are not committed"))
@@ -240,9 +239,9 @@ a file"))))
                  :text (buffer-substring-no-properties (pos-bol) (pos-eol))))
                (t (user-error "A comment goes on a line of the diff or of \
 a file of the review")))))
-    (pcase-let* ((`(,line ,side ,outdated) (syringe--github-line thread))
-                 (shows (syringe--pull-shows (syringe-thread-path thread)
-                                             line side)))
+    (pcase-let* ((`(,line ,side ,outdated) (syringe--forge 'line thread))
+                 (shows (syringe--forge 'shows (syringe-thread-path thread)
+                                        line side)))
       (cond
        ((not shows)
         (user-error "GitHub takes no comment in this file: the pull \
@@ -287,13 +286,13 @@ text stays where it is and the reason is shown."
     (when (string-empty-p text)
       (user-error "Type a comment first"))
     (cond (editing
-           (syringe-github-edit syringe--root (syringe-comment-id editing)
-                                text))
+           (syringe--forge 'edit syringe--root (syringe-comment-id editing)
+                           text))
           ((syringe--draft-p thread)
            (syringe--save-draft thread text))
           (t
-           (syringe-github-reply syringe--root (syringe--pending-review)
-                                 id text)))
+           (syringe--forge 'reply syringe--root (syringe--pending-review)
+                           id text)))
     (delete-region start end)
     (setq syringe--editing (assoc-delete-all id syringe--editing)
           syringe--drafts (delq thread syringe--drafts))
@@ -339,7 +338,7 @@ On a thread that is not saved yet, give the thread up."
           ((not (and comment (eq (syringe-comment-state comment) 'pending)))
            (user-error "Only a pending comment of yours can be deleted"))
           ((y-or-n-p "Delete this pending comment? ")
-           (syringe-github-delete syringe--root (syringe-comment-id comment))
+           (syringe--forge 'delete syringe--root (syringe-comment-id comment))
            (syringe--github-load)))))
 
 (defun syringe-resolve-thread ()
@@ -351,7 +350,7 @@ This takes effect on GitHub at once."
          (resolve (not (syringe-thread-resolved thread))))
     (when (syringe--draft-p thread)
       (user-error "This thread is not saved yet"))
-    (syringe-github-resolve syringe--root (syringe-thread-id thread) resolve)
+    (syringe--forge 'resolve syringe--root (syringe-thread-id thread) resolve)
     ;; GitHub does not tell who reopened a thread; note here that it
     ;; was you, so that it is no news.
     (syringe--see (list :slot :threads
@@ -365,8 +364,7 @@ This takes effect on GitHub at once."
 Where there is no comment, open the thread at point or under the
 current line, and where there is no thread the pull request."
   (interactive)
-  (unless syringe--pull-request
-    (user-error "No pull request is loaded"))
+  (syringe--pull-loaded)
   (let* ((thread (syringe--thread-here))
          (comment (or (and (derived-mode-p 'syringe-github-mode)
                            (get-text-property (pos-bol) 'syringe-comment))
@@ -412,14 +410,13 @@ of dots do not open and no new dot can be made.
 If a summary is being typed already, it keeps its text and gets the
 new verdict."
   (interactive)
-  (unless syringe--pull-request
-    (user-error "No pull request is loaded"))
+  (syringe--pull-loaded)
   ;; The command ends here and the keys of the popup do the rest.  It
   ;; does not wait for the summary in a recursive edit: other packages
   ;; hook into those and expect an ordinary frame, which the popup is
   ;; not.
   (let* ((verdict (syringe--choose "Verdict: "
-                                   '(comment approve request-changes)
+                                   (syringe--forge 'verdicts)
                                    #'syringe--verdict-words))
          (buffer (get-buffer-create syringe--summary-buffer)))
     (with-current-buffer buffer

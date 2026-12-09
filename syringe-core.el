@@ -185,6 +185,15 @@ have seen since stays in the list, marked, until the next load.")
 
 ;;;; Where the code is kept, and where it is reviewed
 
+;; The code of a review is in a git repository or in a Perforce
+;; workspace, and it is reviewed on GitHub or on Swarm.  What differs
+;; between them is in four files: syringe-git.el and syringe-p4.el,
+;; syringe-gh.el and syringe-swarm.el.  Everything else reaches them
+;; through the two functions below, which find a function by its name,
+;; as Emacs's own vc does: `syringe-git-changes' or
+;; `syringe-p4-changes', `syringe-github-load' or `syringe-swarm-load'.
+;; Git goes with GitHub, and Perforce with Swarm.
+
 (defun syringe--system (&optional kind)
   "Return what holds the code of a review of KIND: `git' or `p4'.
 Without KIND, that is the open review.  The kind of a review of a
@@ -219,6 +228,60 @@ syringe-p4-OPERATION:
 See `syringe--vc'."
   (apply #'syringe--vc (syringe--system) operation args))
 
+(defun syringe--site ()
+  "Return where the open review is reviewed: \"github\" or \"swarm\"."
+  (if (eq (syringe--system) 'p4) "swarm" "github"))
+
+(defun syringe--forge (operation &rest args)
+  "Call OPERATION of the site that the open review is reviewed on, with ARGS.
+The operations, each a function syringe-github-OPERATION and a
+function syringe-swarm-OPERATION; DIRECTORY is the root of the review:
+
+  (name NUMBER)
+      Return what the thing under review is called there, with its
+      NUMBER, or without if NUMBER is nil.
+  (words)
+      Return the other words that differ between the sites, as a
+      property list; see `syringe-github-words'.
+  (chosen)
+      Return what the open review shows of the site: (:number NUMBER)
+      for a pull request or review, (:off t) for none, and nil if
+      that is to be looked for.
+  (load DIRECTORY NUMBER ON-DONE)
+      Load pull request or review NUMBER.  Return at once.  Call
+      ON-DONE later with t and a property list, see
+      `syringe-github--pull-request', or with nil and the reason for
+      the failure.
+  (line THREAD)
+      Return where the comment of THREAD, a draft, goes, as (LINE
+      SIDE OUTDATED), or signal an error that says why it cannot go
+      anywhere.
+  (shows PATH LINE SIDE)
+      Return `line' if the site takes a comment on LINE of PATH,
+      `file' if it takes one only on the whole file, else nil.
+  (add-thread DIRECTORY REVIEW PATH LINE SIDE TEXT)
+  (reply DIRECTORY REVIEW THREAD TEXT)
+  (edit DIRECTORY COMMENT TEXT)
+  (delete DIRECTORY COMMENT)
+      Add a pending comment, change one or delete one.
+  (verdicts)
+      Return the verdicts that a review can be submitted with, or
+      signal an error that says why nothing can be submitted now.
+  (submit DIRECTORY PULL REVIEW VERDICT SUMMARY)
+      Submit the pending comments.  If a part of that cannot be done
+      and the rest can, say which in `syringe--said'.
+  (description NUMBER)
+      Return sentences that tell the robot how to read what people
+      wrote there.
+  (rule)
+      Return the rule of the robot about the site.
+
+GitHub alone has (find DIRECTORY COMMIT ON-DONE), which looks for the
+pull requests that a commit is in, (start-review DIRECTORY PULL) and
+\(resolve DIRECTORY THREAD RESOLVE).  Swarm alone has (task DIRECTORY
+COMMENT STATE)."
+  (apply (intern (format "syringe-%s-%s" (syringe--site) operation)) args))
+
 ;;;; Files
 
 (defun syringe--diff-file (file)
@@ -226,8 +289,10 @@ See `syringe--vc'."
   (concat (file-name-sans-extension file) ".diff"))
 
 (defun syringe--github-file (name)
-  "Return the file NAME among the files that are kept about GitHub."
-  (expand-file-name name (expand-file-name "github"
+  "Return the file NAME among the files that are kept about GitHub.
+In a review of a Perforce workspace they are about Swarm, and in a
+directory of their own."
+  (expand-file-name name (expand-file-name (syringe--site)
                                            (syringe--code 'directory
                                                           syringe--root))))
 
