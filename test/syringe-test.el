@@ -4328,5 +4328,87 @@ page"
                                messages)))
       (should (string-search "You voted up." (syringe-test-status))))))
 
+(ert-deftest syringe-test-swarm-place ()
+  "A comment goes on a line that the newest version of a review has."
+  (syringe-test-with-swarm
+    (syringe-test-start-swarm)
+    ;; A file that is not in the review.
+    (syringe-test-in-code ".gitignore" 1)
+    (should (equal (cadr (should-error (syringe-add-comment)
+                                       :type 'user-error))
+                   "Swarm takes a comment only in a file of the review, and \
+.gitignore is none"))
+    (syringe-test-in-code "src/main.rs" 20)
+    (syringe-add-comment)
+    (insert "Twenty?")
+    (syringe-github-save)
+    (syringe-test-in-code "src/main.rs" 30)
+    (syringe-add-comment)
+    (insert "Thirty?")
+    (syringe-github-save)
+    (let* ((file (lambda (text)
+                   (syringe-test-write "src/main.rs" text)
+                   (with-current-buffer (syringe-test-main)
+                     (revert-buffer t t))
+                   (syringe--github-refresh)))
+           (lines (lambda (&rest numbers)
+                    (concat (mapconcat #'syringe-test-line numbers "\n")
+                            "\n")))
+           (original (syringe--read-text (syringe-test-path "src/main.rs")))
+           ;; Version 2 is without line 20.
+           (newer (apply lines (append (number-sequence 1 19)
+                                       (number-sequence 21 60)))))
+      ;; A file with changes of your own is not as Swarm has it.
+      (funcall file (concat "// mine\n" original))
+      (should (equal (syringe-test-status)
+                     "Review 77: Rework  (0 unseen, 2 pending)\n\
+Your files are not as any version has them; the nearest is version 1 of 1.  \
+The diff shows the whole change.\n"))
+      (syringe-test-in-code "src/main.rs" 5)
+      (should (equal (cadr (should-error (syringe-add-comment)
+                                         :type 'user-error))
+                     "src/main.rs is not as version 1 of the review has it, \
+and a comment goes on that version: unshelve it, or take your own changes out \
+of the file"))
+      ;; The other files still take comments.
+      (syringe-test-in-code "notes.txt" 3)
+      (syringe-add-comment)
+      (syringe-open-thread)
+      (funcall file original)
+      ;; A new version comes, and the workspace does not have it yet.
+      (syringe-test-new-version (cons "src/main.rs" newer))
+      (syringe--github-refresh)
+      (should (string-search "You have version 1 of 2: unshelve the newest.  "
+                             (syringe-test-status)))
+      ;; Nothing is submitted on an older version; that is said
+      ;; before a summary is typed.
+      (should (equal (cadr (should-error (syringe-submit-review)
+                                         :type 'user-error))
+                     "The review is at version 2, and your files are not: \
+unshelve that version, take the diff again, and then submit"))
+      (should-not (syringe--popup-open-p))
+      (should-not syringe-test-wrote)
+      ;; Now it has.
+      (funcall file newer)
+      (should (string-search "You have version 2 of 2.  The diff shows"
+                             (syringe-test-status)))
+      ;; The comment whose line is gone stays pending; the other one
+      ;; goes where its line is now.
+      (setq inhibit-message nil)
+      (syringe-test-choose "no vote" #'syringe-submit-review)
+      (ert-with-message-capture messages
+        (call-interactively (key-binding (kbd "C-c C-c")))
+        (should (string-search "1 of your comments stayed pending: the \
+newest version does not have their lines"
+                               messages)))
+      (should (equal syringe-test-wrote
+                     '(("POST" "/api/v9/comments/"
+                        ((topic . "reviews/77") (body . "Thirty?")
+                         (context (file . "//depot/src/main.rs") (version . 2)
+                                  (rightLine . 29)))))))
+      (should (equal (mapcar (lambda (comment) (plist-get comment :body))
+                             (syringe-swarm--pending syringe-test-root 77))
+                     '("Twenty?"))))))
+
 (provide 'syringe-test)
 ;;; syringe-test.el ends here
