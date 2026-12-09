@@ -342,6 +342,55 @@ request and not to the review."
 (defconst syringe--context 3
   "How many lines above and below a line are remembered with it.")
 
+(defun syringe--json (text)
+  "Return the JSON in TEXT as Lisp data: objects as alists, arrays as lists."
+  (json-parse-string text :object-type 'alist :array-type 'list
+                     :null-object nil :false-object nil))
+
+(defun syringe--run-later (program args directory on-done)
+  "Run PROGRAM with ARGS in DIRECTORY and return at once.
+When it has ended, call ON-DONE with its exit status and what it
+printed.  If PROGRAM is not installed, call ON-DONE at once with nil
+and a sentence that says so."
+  (if (not (executable-find program))
+      (funcall on-done nil (format "Cannot find the program `%s'" program))
+    (let ((default-directory (file-name-as-directory directory))
+          (output (generate-new-buffer (format " *%s*" program) t)))
+      (make-process
+       :name program
+       :buffer output
+       :command (cons program args)
+       :connection-type 'pipe
+       :coding 'utf-8
+       :noquery t
+       :sentinel
+       (lambda (process _event)
+         (unless (process-live-p process)
+           (let ((text (with-current-buffer output (buffer-string))))
+             (kill-buffer output)
+             (funcall on-done (process-exit-status process) text))))))))
+
+(defun syringe--hunk-lines (hunk side)
+  "Return the lines that SIDE of the diff has in HUNK, the last one first.
+HUNK is a part of a diff as GitHub and Swarm keep it with a thread,
+under a first line that is not one of its lines.  SIDE is `left' for
+the old file, else `right'.  The lines come without the character
+that says whether they were added or removed."
+  (let ((other (if (eq side 'left) ?+ ?-)))
+    (cl-loop for line in (reverse (cdr (split-string hunk "\n")))
+             unless (memq (string-to-char line) (list other ?\\))
+             collect (if (string-empty-p line) "" (substring line 1)))))
+
+(defun syringe--thread-memory (thread)
+  "Return what a dot would remember of the line of THREAD, as a conversation.
+With it the line is found again as a dot finds its line; see
+`syringe--find-code-line'."
+  (syringe--conversation-create
+   :code-file (syringe-thread-path thread)
+   :code-text (syringe-thread-text thread)
+   :code-line (syringe-thread-line thread)
+   :code-above (syringe-thread-above thread)))
+
 (defun syringe--lines ()
   "Return the lines of the current buffer as a vector of strings."
   (save-restriction

@@ -147,11 +147,6 @@ soon as one of them cannot be loaded."
                   (when (zerop (setq waiting (1- waiting)))
                     (funcall on-done t nil))))))))))
 
-(defun syringe-github--json (text)
-  "Return the JSON in TEXT as Lisp data: objects as alists, arrays as lists."
-  (json-parse-string text :object-type 'alist :array-type 'list
-                     :null-object nil :false-object nil))
-
 (defun syringe-github--why (output)
   "Return the reason for a failure of gh, which printed OUTPUT."
   (string-trim (if (string-match "^gh: \\(.*\\)" output)
@@ -164,33 +159,19 @@ Signal an error with the reason if gh fails."
   (with-temp-buffer
     (setq default-directory (file-name-as-directory directory))
     (if (eq 0 (apply #'call-process syringe-gh-program nil t nil args))
-        (syringe-github--json (buffer-string))
+        (syringe--json (buffer-string))
       (error "GitHub refused: %s" (syringe-github--why (buffer-string))))))
 
 (defun syringe-github--later (directory on-done &rest args)
   "Run gh with ARGS in DIRECTORY and return at once.
 When gh has ended, call ON-DONE with t and the JSON that it printed,
 or with nil and the reason if it failed or is not installed."
-  (if (not (executable-find syringe-gh-program))
-      (funcall on-done nil (format "Cannot find the program `%s'"
-                                   syringe-gh-program))
-    (let ((default-directory (file-name-as-directory directory))
-          (output (generate-new-buffer " *syringe-gh*" t)))
-      (make-process
-       :name "syringe-gh"
-       :buffer output
-       :command (cons syringe-gh-program args)
-       :connection-type 'pipe
-       :coding 'utf-8
-       :noquery t
-       :sentinel
-       (lambda (process _event)
-         (unless (process-live-p process)
-           (let ((text (with-current-buffer output (buffer-string))))
-             (kill-buffer output)
-             (if (eq (process-exit-status process) 0)
-                 (funcall on-done t (syringe-github--json text))
-               (funcall on-done nil (syringe-github--why text))))))))))
+  (syringe--run-later
+   syringe-gh-program args directory
+   (lambda (status text)
+     (cond ((eq status 0) (funcall on-done t (syringe--json text)))
+           (status (funcall on-done nil (syringe-github--why text)))
+           (t (funcall on-done nil text))))))
 
 (defun syringe-github--change (directory change &rest variables)
   "Ask GitHub from DIRECTORY for CHANGE and return what it answers.
@@ -227,16 +208,6 @@ in ANSWER.  If it is empty, signal an error that says WHY."
   (if (alist-get what answer)
       answer
     (error "GitHub refused: %s" why)))
-
-(defun syringe--hunk-lines (hunk side)
-  "Return the lines that SIDE of the diff has in HUNK, the last one first.
-HUNK is a part of a diff as GitHub keeps it with a thread.  SIDE is
-`left' for the old file, else `right'.  The lines come without the
-character that says whether they were added or removed."
-  (let ((other (if (eq side 'left) ?+ ?-)))
-    (cl-loop for line in (reverse (cdr (split-string hunk "\n")))
-             unless (memq (string-to-char line) (list other ?\\))
-             collect (if (string-empty-p line) "" (substring line 1)))))
 
 (defun syringe-github--comment (data)
   "Return the comment that DATA, GitHub's description of one, stands for."

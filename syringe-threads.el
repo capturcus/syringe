@@ -438,13 +438,7 @@ line that names the file."
   (let* ((path (syringe-thread-path thread))
          (text (syringe-thread-text thread))
          (left (eq (syringe-thread-side thread) 'left))
-         ;; What a dot would remember of the line.
-         (line (and text
-                    (syringe--conversation-create
-                     :code-file path
-                     :code-text text
-                     :code-line (syringe-thread-line thread)
-                     :code-above (syringe-thread-above thread)))))
+         (line (and text (syringe--thread-memory thread))))
     (cond ((derived-mode-p 'syringe-diff-mode)
            (cond ((null text)
                   (save-excursion
