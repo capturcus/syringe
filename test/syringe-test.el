@@ -4186,5 +4186,147 @@ Why remove it?\n"))
           (ert-info (words)
             (should (string-search words view))))))))
 
+(ert-deftest syringe-test-swarm-comment ()
+  "A comment on a review on Swarm is kept here until it is submitted."
+  (syringe-test-with-swarm
+    (let* ((main "//depot/src/main.rs")
+           (pending (lambda ()
+                      (mapcar (lambda (comment)
+                                (list (plist-get comment :body)
+                                      (plist-get comment :path)
+                                      (plist-get comment :side)
+                                      (plist-get comment :line)
+                                      (plist-get comment :thread)))
+                              (syringe-swarm--pending syringe-test-root 77))))
+           (thread (lambda (text)
+                     (seq-find (lambda (thread)
+                                 (equal text
+                                        (syringe-comment-body
+                                         (car (syringe-thread-comments
+                                               thread)))))
+                               (syringe--threads)))))
+      (syringe-test-post "piodul" "Why ten?"
+                         `((file . ,main) (rightLine . 10) (version . 1)))
+      (syringe-test-start-swarm)
+      ;; A comment on a line of the code.
+      (syringe-test-in-code "src/main.rs" 12)
+      (syringe-add-comment)
+      (insert "Why?")
+      (syringe-github-save)
+      (should (eq (selected-frame) (syringe--main-frame)))
+      ;; A comment on a removed line of the diff.
+      (syringe-test-in-diff (concat "-" (syringe-test-line 40)))
+      (syringe-add-comment)
+      (insert "Gone?")
+      (syringe-github-save)
+      ;; An answer in a thread of Swarm, and one to a comment of yours.
+      (syringe-test-in-code "src/main.rs" 10)
+      (syringe-open-thread)
+      (syringe--go-to-input syringe--thread)
+      (insert "Mine.")
+      (syringe-github-save)
+      (syringe-open-thread)
+      (syringe-test-in-code "src/main.rs" 12)
+      (syringe-open-thread)
+      (syringe--go-to-input syringe--thread)
+      (insert "And more.")
+      (syringe-github-save)
+      ;; Nothing of this has reached Swarm: it is kept in a file.
+      (should-not syringe-test-wrote)
+      (let ((mine (syringe-thread-id (funcall thread "Why?"))))
+        (should (string-prefix-p "pending " mine))
+        (should (equal (funcall pending)
+                       `(("Why?" "src/main.rs" right 12 nil)
+                         ("Gone?" "src/main.rs" left 40 nil)
+                         ("Mine." nil nil nil "1")
+                         ("And more." nil nil nil ,mine)))))
+      (should (equal (length (syringe--pending-comments)) 4))
+      (should (string-search "(0 unseen, 4 pending)" (syringe-test-status)))
+      ;; A pending comment says that only this computer has it.
+      (should (equal (syringe-test-text)
+                     "me  0 minutes ago  pending (local)\n  Why?\n\
+me  0 minutes ago  pending (local)\n  And more.\n> \n"))
+      ;; It can be edited, made a task and deleted.
+      (goto-char (point-min))
+      (search-forward "And more.")
+      (syringe-edit-comment)
+      (insert "  Really.")
+      (syringe-github-save)
+      (goto-char (point-min))
+      (syringe-toggle-task)
+      (should (equal (syringe-test-text)
+                     "me  0 minutes ago  pending (local)  task: open\n  Why?\n\
+me  0 minutes ago  pending (local)\n  And more.  Really.\n> \n"))
+      ;; Nobody can have addressed a task that nobody has seen.
+      (should-error (syringe-advance-task) :type 'user-error)
+      (syringe-open-thread)
+      (syringe-test-in-diff (concat "-" (syringe-test-line 40)))
+      (syringe-open-thread)
+      (goto-char (point-min))
+      (syringe-delete-comment)
+      (should (equal (mapcar #'car (funcall pending))
+                     '("Why?" "Mine." "And more.  Really.")))
+      (should-not syringe-test-wrote)
+      ;; Swarm refuses the second comment: the first is there, and the
+      ;; others are still pending.
+      (setq syringe-test-refuse "Mine.")
+      (syringe-test-choose "vote up" #'syringe-submit-review)
+      (should (equal (cadr (should-error
+                            (call-interactively (key-binding (kbd "C-c C-c")))))
+                     "Swarm refused: Bad Request"))
+      (should (equal (car syringe-test-asked)
+                     "Submit 3 comments as \"vote up\"? "))
+      (should (equal (mapcar #'car (funcall pending))
+                     '("Mine." "And more.  Really.")))
+      (should (equal (length (syringe--pending-comments)) 2))
+      ;; The answer to the comment that went out knows its thread.
+      (should (equal (nth 4 (cadr (funcall pending))) "2"))
+      (should (equal (mapcar #'syringe-comment-body
+                             (syringe-thread-comments (funcall thread "Why?")))
+                     '("Why?" "And more.  Really.")))
+      ;; The next submit sends the rest, the vote, and the summary as a
+      ;; comment on the review.
+      (setq syringe-test-refuse nil
+            syringe-test-wrote nil)
+      (syringe-test-choose "vote up" #'syringe-submit-review)
+      (insert "All in all.")
+      (call-interactively (key-binding (kbd "C-c C-c")))
+      (should (equal
+               (reverse syringe-test-wrote)
+               `(("POST" "/api/v9/comments/"
+                  ((topic . "reviews/77") (body . "Mine.")
+                   ;; An answer goes where its thread is.
+                   (context (file . ,main) (version . 1) (rightLine . 10)
+                            (comment . 1))))
+                 ("POST" "/api/v9/comments/"
+                  ((topic . "reviews/77") (body . "And more.  Really.")
+                   (context (file . ,main) (version . 1) (rightLine . 12)
+                            (comment . 2))))
+                 ("POST" "/reviews/77/vote/up" ("user=me" "version=1"))
+                 ("POST" "/api/v9/comments/"
+                  ((topic . "reviews/77") (body . "All in all."))))))
+      (should-not (funcall pending))
+      (should-not (syringe--pending-comments))
+      ;; The first comment went out as a task, on its line.
+      (let-alist (nth 1 syringe-test-comments)
+        (should (equal (list .body .taskState .context.file
+                             .context.rightLine .context.version)
+                       (list "Why?" "open" main 12 1))))
+      (should (equal (syringe-test-status)
+                     "Review 77: Rework  (0 unseen, 0 pending)\n\
+You have version 1 of 1.  The diff shows the whole change.  You voted up.\n"))
+      ;; That version is the one to take the next diff against.
+      (should (equal (plist-get syringe--seen :reviewed) 1))
+      ;; Swarm drops the vote of the author of a review without a word.
+      (setq syringe-test-deaf t
+            inhibit-message nil)
+      (syringe-test-choose "vote down" #'syringe-submit-review)
+      (ert-with-message-capture messages
+        (call-interactively (key-binding (kbd "C-c C-c")))
+        (should (string-search "Swarm did not take your vote: vote on its \
+page"
+                               messages)))
+      (should (string-search "You voted up." (syringe-test-status))))))
+
 (provide 'syringe-test)
 ;;; syringe-test.el ends here
