@@ -321,6 +321,11 @@ question of `y-or-n-p' is answered with `syringe-test-yes'."
          (syringe-copilot-program "syringe-test-no-such-program")
          ;; Nor does a test ask GitHub about its scratch repository.
          (syringe-gh-program "syringe-test-no-such-program")
+         ;; Nor Perforce, which is asked where git has no repository.
+         (syringe-p4-program "syringe-test-no-such-program")
+         ;; A review of a Perforce workspace is saved here, and gone
+         ;; with the scratch repository.
+         (syringe-p4-reviews (expand-file-name ".reviews" syringe-test-root))
          (inhibit-message t))
     (cl-letf (((symbol-function 'syringe-engine-new-session)
                (lambda () (format "session-%d" (cl-incf sessions))))

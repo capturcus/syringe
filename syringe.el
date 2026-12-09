@@ -132,6 +132,7 @@
 (require 'syringe-colors)
 (require 'syringe-core)
 (require 'syringe-git)
+(require 'syringe-p4)
 (require 'syringe-engine)
 (require 'syringe-gh)
 (require 'syringe-popup)
@@ -139,39 +140,60 @@
 (require 'syringe-chat)
 (require 'syringe-diff)
 (require 'syringe-robot)
+(require 'syringe-swarm)
 (require 'syringe-reviews)
 (require 'syringe-github)
 (require 'syringe-threads)
 (require 'syringe-view)
 (require 'syringe-comments)
 
-(defvar syringe--revision-history nil
-  "The revisions that were typed to start a review, the newest first.")
+(defun syringe--locate (directory)
+  "Return what holds the code in DIRECTORY and its root, as (SYSTEM . ROOT).
+SYSTEM is `git' or `p4'.  If DIRECTORY is in a git repository and in
+a Perforce workspace at once, ask which of the two is meant."
+  (let ((found (cl-loop for system in '(git p4)
+                        for root = (syringe--vc system 'root directory)
+                        when root collect (cons system root))))
+    (cond ((null found)
+           (user-error "No git repository and no Perforce workspace at %s"
+                       directory))
+          ((cdr found)
+           (syringe--choose "Review the code of: " found
+                            (pcase-lambda (`(,system . ,root))
+                              (format "the %s at %s"
+                                      (pcase system
+                                        ('git "git repository")
+                                        ('p4 "Perforce workspace"))
+                                      root))))
+          (t (car found)))))
 
-(defun syringe--read-directory ()
-  "Return the directory to start a review in.
-That is the current directory, or one that the user names if the
-current directory is in no git repository."
-  (if (locate-dominating-file default-directory ".git")
-      default-directory
-    (read-directory-name "Git repository: ")))
+(defun syringe--read-location ()
+  "Return what holds the code to review and its root; see `syringe--locate'.
+That is of the current directory, or of one that the user names if
+the current directory is in no git repository and in no Perforce
+workspace."
+  (syringe--locate
+   (if (seq-some (lambda (system)
+                   (syringe--vc system 'root default-directory))
+                 '(git p4))
+       default-directory
+     (read-directory-name "Git repository or Perforce workspace: "))))
 
-(defun syringe--start (directory kind)
-  "Start a review of KIND in the repository that contains DIRECTORY.
-KIND is `unstaged' or a revision; see `syringe--vc'.  Show
-the diff in the selected window, or in the window that already shows
-a diff.  The code window appears when it is first needed.
+(defun syringe--start (root kind)
+  "Start a review of KIND in the repository or workspace at ROOT.
+See `syringe--vc' for KIND.  Show the diff in the selected window, or
+in the window that already shows a diff.  The code window appears
+when it is first needed.
 
-A review belongs to the commit that is checked out.  If the open
-review is this one already, only take its diff again.  If a review
-of this kind and commit is saved, open it, with its conversations.
-Else start a new one and have the robot read the diff.  The review
-that was open is saved and closed.
+In git a review belongs to the commit that is checked out.  If the
+open review is this one already, only take its diff again.  If a
+review of this kind and commit is saved, open it, with its
+conversations.  Else start a new one and have the robot read the
+diff.  The review that was open is saved and closed.
 
 The review is saved as you go, and its diff follows the code: see
 `syringe--refresh-diff'."
-  (let* ((root (syringe--repository directory))
-         (system (syringe--system kind))
+  (let* ((system (syringe--system kind))
          (commit (syringe--vc system 'commit root))
          (this (lambda (about)
                  (and (equal kind (plist-get about :kind))
@@ -191,7 +213,8 @@ The review is saved as you go, and its diff follows the code: see
                            (syringe--review-files system root)))
            (syringe--open-review saved root)
            (syringe--refresh-diff)
-           (message "Syringe: opened the saved review of this commit"))
+           (message "Syringe: opened the saved review of this %s"
+                    (if commit "commit" (car kind))))
           (t
            (let ((diff (syringe--vc system 'changes root kind nil)))
              (when (string-empty-p diff)
@@ -201,7 +224,7 @@ The review is saved as you go, and its diff follows the code: see
     (syringe--show-diff-buffer)))
 
 ;;;###autoload
-(defun syringe-start (directory &optional revision)
+(defun syringe-start (directory &optional revision system)
   "Start a review of the changes since REVISION in the repository of DIRECTORY.
 The diff shows everything between REVISION and the files as they are
 now: the commits that came after it, and on top of them your work
@@ -216,28 +239,33 @@ With REVISION nil or empty, review the unstaged changes: what `git
 diff' prints without a revision, and the new files.  What you have
 staged is then left out.
 
-Interactively, ask for the revision.  RET alone takes none, and M-n
-brings up HEAD~1.
+In a Perforce workspace, REVISION is a number.  The number of a
+review on Swarm reviews the open files of the workspace that belong
+to that review, which you have unshelved yourself; see
+`syringe-p4-kind'.  The number of a pending changelist with open
+files reviews those files, and no number the files of the default
+changelist; these two have no comments.
+
+Interactively, ask for the revision.  RET alone takes none, and in
+a git repository M-n brings up HEAD~1.
+
+SYSTEM non-nil says that DIRECTORY is the root of a git repository,
+if it is `git', or of a Perforce workspace, if it is `p4'.  Without
+it that is found out, and asked where DIRECTORY is in both.
 
 See `syringe--start' for what starting a review does."
   (interactive
-   (list (syringe--read-directory)
-         (read-from-minibuffer
-          "Review the changes since revision (none: the unstaged changes): "
-          nil nil nil 'syringe--revision-history "HEAD~1")))
-  (let ((revision (string-trim (or revision ""))))
-    (cond ((string-empty-p revision)
-           (syringe--start directory 'unstaged))
-          ((syringe--git (syringe--repository directory)
-                         "rev-parse" "--verify" "--quiet"
-                         (concat revision "^{commit}"))
-           (syringe--start directory revision))
-          (t
-           (user-error "No commit is called %s" revision)))))
+   (pcase-let ((`(,system . ,root) (syringe--read-location)))
+     (list root (syringe--vc system 'ask) system)))
+  (pcase-let ((`(,system . ,root) (if system
+                                      (cons system directory)
+                                    (syringe--locate directory))))
+    (syringe--start root (syringe--vc system 'kind root
+                                      (string-trim (or revision ""))))))
 
 ;;;###autoload
 (defun syringe-restore (directory)
-  "Open a saved review of the git repository that contains DIRECTORY.
+  "Open a saved review of the repository or workspace that contains DIRECTORY.
 Choose it from a list, the newest first.  A line shows when the
 review started, what it reviews, the commit that was checked out and
 the number of conversations.  The review that was open is saved and
@@ -248,12 +276,12 @@ to is checked out, the diff is then taken again; if not, it stays,
 and `g' in the diff offers to carry the review over to the commit
 that is checked out.  The dots go to where their lines are now."
   (interactive (list default-directory))
-  (let* ((root (syringe--repository directory))
-         (file (syringe--choose
-                "Review: "
-                (or (syringe--review-files 'git root)
-                    (user-error "This repository has no saved reviews"))
-                #'syringe--review-label)))
+  (pcase-let* ((`(,system . ,root) (syringe--locate directory))
+               (file (syringe--choose
+                      "Review: "
+                      (or (syringe--review-files system root)
+                          (user-error "No review is saved for %s" root))
+                      #'syringe--review-label)))
     (when file
       (syringe--open-review file root)
       (syringe--show-diff-buffer)

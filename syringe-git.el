@@ -5,11 +5,15 @@
 ;; Part of syringe; see syringe.el.
 ;;
 ;; This part has what a review needs of a git repository; see
-;; `syringe--vc'.
+;; `syringe--vc'.  The diff of every review is in the form of git, so
+;; the part for Perforce takes its diffs from here too.
 
 ;;; Code:
 
 (require 'syringe-core)
+
+(defvar syringe--revision-history nil
+  "The revisions that were typed to start a review, the newest first.")
 
 ;;;; Git: the git program
 
@@ -65,11 +69,10 @@ repository."
 
 ;;;; Git: what a review needs of it
 
-(defun syringe--repository (directory)
-  "Return the root of the git repository that contains DIRECTORY."
-  (expand-file-name
-   (or (locate-dominating-file directory ".git")
-       (user-error "No git repository at %s" directory))))
+(defun syringe-git-root (directory)
+  "Return the root of the git repository that holds DIRECTORY, or nil."
+  (and-let* ((root (locate-dominating-file directory ".git")))
+    (expand-file-name root)))
 
 (defun syringe-git-directory (root)
   "Return the directory with the saved reviews of the repository at ROOT.
@@ -79,9 +82,26 @@ committed."
                     (or (syringe--git root "rev-parse" "--absolute-git-dir")
                         (user-error "No git repository at %s" root))))
 
+(defun syringe-git-ask ()
+  "Ask for the revision to review the changes since, and return what is typed.
+RET alone takes none, and M-n brings up HEAD~1."
+  (read-from-minibuffer
+   "Review the changes since revision (none: the unstaged changes): "
+   nil nil nil 'syringe--revision-history "HEAD~1"))
+
 ;; The kind of a review in a git repository is `unstaged' for the
 ;; changes that are not staged, or a revision, a string as it was
 ;; typed, for everything that has changed since that revision.
+
+(defun syringe-git-kind (root typed)
+  "Return the kind of the review that TYPED asks for in the repository at ROOT.
+That is `unstaged' if TYPED is empty, and else TYPED, which must name
+a commit."
+  (cond ((string-empty-p typed) 'unstaged)
+        ((syringe--git root "rev-parse" "--verify" "--quiet"
+                       (concat typed "^{commit}"))
+         typed)
+        (t (user-error "No commit is called %s" typed))))
 
 (defun syringe-git-commit (root)
   "Return the commit that is checked out in the repository at ROOT."

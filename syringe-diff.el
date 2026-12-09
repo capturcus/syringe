@@ -254,7 +254,9 @@ are put into the diff too."
   (switch-to-buffer syringe--diff-buffer))
 
 (defun syringe--current-p ()
-  "Return non-nil if the open review is of the commit that is checked out."
+  "Return non-nil if the open review is of the commit that is checked out.
+A review of a Perforce workspace belongs to no commit and is always
+current."
   (and syringe--file
        (equal (plist-get syringe--about :commit)
               (syringe--code 'commit syringe--root))))

@@ -19,10 +19,11 @@
 
 ;;;; Saved reviews
 
-;; A review is two files in the directory syringe inside the
-;; repository's .git: NAME.eld holds the conversations as Lisp data,
-;; and NAME.diff the diff as it was last shown.  NAME is the time the
-;; review started.  The files are written after every change.
+;; A review is two files: NAME.eld holds the conversations as Lisp
+;; data, and NAME.diff the diff as it was last shown.  NAME is the time
+;; the review started.  The files are written after every change.  They
+;; are in the directory syringe inside the .git of a git repository;
+;; see `syringe-p4-directory' for a Perforce workspace.
 
 (defun syringe--review-files (system root)
   "Return the files of the saved reviews of the repository at ROOT.

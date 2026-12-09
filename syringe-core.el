@@ -63,9 +63,9 @@ on the same line in the live code."
 (defvar syringe--about nil
   "Facts about the current review, a property list.
 :created is when it started and :kind what it reviews; see
-`syringe--vc'.  :commit is the commit the review belongs to and :head
-its short name and subject.  :changed is non-nil once the diff has
-changed since the robot read it.
+`syringe-git-kind' and `syringe-p4-kind'.  :commit is the commit the
+review belongs to and :head its short name and subject.  :changed is
+non-nil once the diff has changed since the robot read it.
 
 A review on Swarm has versions.  :against is nil while its diff shows
 the whole change, and (VERSION . CHANGELIST) while it shows what
@@ -205,8 +205,16 @@ Perforce workspace is a cons; see `syringe-p4-kind'."
 The operations, each a function syringe-git-OPERATION and a function
 syringe-p4-OPERATION:
 
+  (root DIRECTORY)
+      Return the root of the repository or workspace that holds
+      DIRECTORY, or nil.
   (directory ROOT)
       Return the directory with the saved reviews.
+  (ask)
+      Ask what to review, and return what was typed.
+  (kind ROOT TYPED)
+      Return the kind of the review that TYPED asks for, or signal an
+      error.  A kind says what a review reviews.
   (commit ROOT)
       Return the commit that is checked out, which a review belongs
       to, or nil where a review belongs to none.

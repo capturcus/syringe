@@ -476,6 +476,9 @@ Interactively, ask for the number; RET alone means none."
              (string-to-number typed)))))
   (unless syringe--file
     (user-error "No review is open"))
+  (when (eq (syringe--system) 'p4)
+    (user-error "A review of a Perforce workspace shows the review on Swarm \
+that it was started with"))
   (syringe--choose-pull-request number)
   (syringe--github-load))
 
@@ -483,14 +486,17 @@ Interactively, ask for the number; RET alone means none."
   "Take up the pull request of the review that was just opened.
 That is the pull request that this repository last showed, if the
 commit of the review is known to be one of its commits.  Else GitHub
-is asked which pull requests have the commit."
+is asked which pull requests have the commit.  A review of a Perforce
+workspace belongs to no commit: it says itself which review on Swarm
+it shows, and nothing is looked for."
   (let* ((chosen (syringe--forge 'chosen))
-         (number (plist-get chosen :number)))
+         (number (plist-get chosen :number))
+         (commit (plist-get syringe--about :commit)))
     (unless (plist-get chosen :off)
       (when number
         (syringe--take-pull-request number))
-      (if (member (plist-get syringe--about :commit)
-                  (plist-get syringe--seen :commits))
+      (if (or (null commit)
+              (member commit (plist-get syringe--seen :commits)))
           (syringe--github-load)
         (syringe--github-find)))))
 
