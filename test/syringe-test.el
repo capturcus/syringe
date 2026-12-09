@@ -4037,5 +4037,72 @@ See `syringe-test-call-with-swarm'."
        start (next-single-property-change start 'syringe-status nil
                                           (point-max))))))
 
+(ert-deftest syringe-test-perforce-changelist ()
+  "A review of a changelist shows its open files against what the workspace has."
+  (syringe-test-with-swarm
+    (syringe-test-write "src/new.rs" "fn new() {}\n")
+    (push (list "src/new.rs" "add" "5") syringe-test-open)
+    (should (equal (cadr (should-error (syringe-start syringe-test-root "6" 'p4)
+                                       :type 'user-error))
+                   "Nothing to review: no open file of this workspace \
+belongs to review 6; unshelve the review first"))
+    (syringe-start syringe-test-root "" 'p4)
+    (should (equal (plist-get syringe--about :kind) '(changelist . "default")))
+    (should-not (plist-get syringe--about :commit))
+    ;; The diff is in the form of git.
+    (let ((diff (syringe-test-diff)))
+      (should (string-prefix-p "diff --git a/notes.txt b/notes.txt\n" diff))
+      (dolist (line (list "+third note"
+                          "deleted file mode 100644"
+                          "--- a/src/gone.rs"
+                          "+++ /dev/null"
+                          "--- a/src/main.rs"
+                          "+++ b/src/main.rs"
+                          (concat "+" (syringe-test-line 10 "CHANGED ten"))
+                          (concat "-" (syringe-test-line 40))))
+        (ert-info (line)
+          (should (string-search (concat "\n" line "\n") diff))))
+      ;; A file of another changelist is not in it.
+      (should-not (string-search "new.rs" diff)))
+    ;; A workspace has no place for the review.
+    (should (file-in-directory-p syringe--file syringe-p4-reviews))
+    (let ((prompt (syringe-test-prompt)))
+      (should (string-search "\"p4 opened -c default\" lists the files" prompt))
+      (should (string-search "\n- Never change anything in Perforce or on \
+Swarm.  "
+                             prompt))
+      (should-not (string-search "GitHub" prompt)))
+    (syringe-test-answer "ready")
+    ;; A changelist is in no review on Swarm.
+    (should-not syringe--pull-number)
+    (should-not syringe-test-wrote)
+    (should (equal (cadr (should-error (syringe-add-comment)
+                                       :type 'user-error))
+                   "No review is loaded"))
+    (should-error (syringe-choose-pull-request 77) :type 'user-error)
+    ;; The dots are as in any review.
+    (syringe-test-dot 5)
+    (syringe-test-say "What is this?")
+    (should (string-prefix-p "This is a new conversation, about src/main.rs:5."
+                             (syringe-test-prompt)))
+    (syringe-test-answer "A function.")
+    ;; The diff follows the files.
+    (syringe-test-write "notes.txt" "fourth note\n" t)
+    (syringe--refresh-diff)
+    (should (string-search "\n+fourth note\n" (syringe-test-diff)))
+    ;; A changelist with a number, and a file that is new.
+    (let ((file syringe--file))
+      (syringe-start syringe-test-root "5" 'p4)
+      (should-not (equal syringe--file file))
+      (should (equal (plist-get syringe--about :kind) '(changelist . "5")))
+      (should (string-search "\n--- /dev/null\n+++ b/src/new.rs\n\
+@@ -0,0 +1 @@\n+fn new() {}\n"
+                             (syringe-test-diff)))
+      (should-not (string-search "notes.txt" (syringe-test-diff)))
+      ;; The review of a changelist is opened again.
+      (syringe-start syringe-test-root "" 'p4)
+      (should (equal syringe--file file))
+      (should (equal (length syringe--conversations) 1)))))
+
 (provide 'syringe-test)
 ;;; syringe-test.el ends here
