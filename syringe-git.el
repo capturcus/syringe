@@ -32,6 +32,37 @@ Return its output without the final newline, or nil if git failed."
         (user-error "Git diff failed: %s" (string-trim (buffer-string))))
       (buffer-string))))
 
+(defun syringe--file-diff (root before path)
+  "Return the diff that turns the file BEFORE into the file PATH of ROOT.
+It is in the form of git.  PATH is relative to ROOT, and the diff
+calls the file PATH on both sides, whatever the name of BEFORE is.
+BEFORE nil stands for no file: all of PATH is then added.  If ROOT
+has no file PATH, all of BEFORE is removed.  This needs no git
+repository."
+  (with-temp-buffer
+    (setq default-directory root)
+    ;; Against /dev/null, the empty file, a file is all additions.
+    ;; Git exits with 1 here, which only says that the two differ.
+    (call-process "git" nil t nil
+                  "--no-pager" "diff" "--no-color" "--no-ext-diff"
+                  "--no-index" "--"
+                  (or before "/dev/null")
+                  (if (file-attributes path) path "/dev/null"))
+    (when before
+      ;; Git names each file as it was given, without the slash at the
+      ;; start, in the lines above the first hunk.
+      (goto-char (point-min))
+      (save-restriction
+        (narrow-to-region (point-min)
+                          (if (re-search-forward "^@@ " nil t)
+                              (pos-bol)
+                            (point-max)))
+        (goto-char (point-min))
+        (while (re-search-forward (concat "\\([ab]\\)" (regexp-quote before))
+                                  nil t)
+          (replace-match (concat (match-string 1) "/" path) t t))))
+    (buffer-string)))
+
 ;;;; Git: what a review needs of it
 
 (defun syringe--repository (directory)
@@ -63,21 +94,12 @@ committed."
 (defun syringe--untracked-diff (root)
   "Return a diff that adds every file in ROOT that git does not track.
 Files that git ignores are left out."
-  (mapconcat
-   (lambda (file)
-     (with-temp-buffer
-       (setq default-directory root)
-       ;; Against /dev/null, the empty file, a file is all additions.
-       ;; Git exits with 1 here, which only says that the two differ.
-       (call-process "git" nil t nil
-                     "--no-pager" "diff" "--no-color" "--no-ext-diff"
-                     "--no-index" "--" "/dev/null" file)
-       (buffer-string)))
-   (split-string (or (syringe--git root "ls-files" "--others"
-                                   "--exclude-standard" "-z")
-                     "")
-                 "\0" t)
-   ""))
+  (mapconcat (lambda (file) (syringe--file-diff root nil file))
+             (split-string (or (syringe--git root "ls-files" "--others"
+                                             "--exclude-standard" "-z")
+                               "")
+                           "\0" t)
+             ""))
 
 (defun syringe-git-changes (root kind _against)
   "Return the diff that a review of KIND shows for the repository at ROOT.
