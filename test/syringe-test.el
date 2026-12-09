@@ -4612,5 +4612,24 @@ prints that for a file\\.\n\nMy message:\nAnd now\\?\\'"
       (should (string-search (concat "\n-" (syringe-test-line 40) "\n")
                              (syringe-test-diff))))))
 
+(ert-deftest syringe-test-locate ()
+  "A directory in a git repository and in a Perforce workspace is asked about."
+  (syringe-test-with-repository
+    (should (equal (syringe--locate syringe-test-root)
+                   (cons 'git syringe-test-root)))
+    (cl-letf (((symbol-function 'syringe-p4-root)
+               (lambda (_directory) syringe-test-root)))
+      (let (place)
+        (should (equal (syringe-test-choose
+                        "Perforce"
+                        (lambda ()
+                          (setq place (syringe--locate syringe-test-root))))
+                       (list (format "the git repository at %s"
+                                     syringe-test-root)
+                             (format "the Perforce workspace at %s"
+                                     syringe-test-root))))
+        (should (equal place (cons 'p4 syringe-test-root)))))
+    (should-error (syringe--locate "/") :type 'user-error)))
+
 (provide 'syringe-test)
 ;;; syringe-test.el ends here
