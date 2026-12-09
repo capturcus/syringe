@@ -3573,5 +3573,150 @@ We talked about it before, in another review\\.  This was said:\n\
 Me: Is this right\\?\nYou: Yes\\.\n\nMy message:\nAnd now\\?\\'"
                (syringe-test-prompt))))))
 
+;;;; The p4 and curl programs
+
+;; These tests run the real functions that reach Perforce and Swarm,
+;; with shell scripts in the place of p4 and curl.
+
+(defun syringe-test-script (directory name text)
+  "Write the shell script TEXT as the program NAME in DIRECTORY; return its name.
+The script runs in DIRECTORY, wherever it is called from."
+  (let ((program (expand-file-name name directory)))
+    (write-region (concat "#!/bin/sh\ncd \"$(dirname \"$0\")\"\n" text)
+                  nil program nil 'silent)
+    (set-file-modes program #o700)
+    program))
+
+(defun syringe-test-lines (file)
+  "Return the lines of FILE that are not empty."
+  (split-string (syringe--read-text file) "\n" t))
+
+(ert-deftest syringe-test-p4-program ()
+  "What p4 prints becomes records, and the contents of a file are fetched once."
+  (ert-with-temp-directory directory
+    (let* ((root (directory-file-name directory))
+           (file (lambda (name) (expand-file-name name directory)))
+           (syringe-p4-reviews (funcall file "reviews"))
+           ;; A file with this name says that a workspace may be here.
+           (process-environment (cons "P4CONFIG=p4config" process-environment))
+           (syringe-p4-program
+            (syringe-test-script directory "p4" "\
+echo \"$*\" >> calls
+case \"$*\" in
+  '-ztag info') cat info;;
+  '-ztag opened') cat opened;;
+  '-ztag opened -c 5') cat opened;;
+  '-ztag describe -S -s 7') cat described;;
+  'print -q -o '*' //depot/trunk/a/one.c#9') echo before > \"$4\";;
+  *) echo 'no such thing' >&2; exit 1;;
+esac
+")))
+      (make-directory (funcall file "a"))
+      (write-region "" nil (funcall file "p4config") nil 'silent)
+      (write-region (format "\
+... userName me
+... clientRoot %s
+... transportInfo retransmits 0
+options timestamps
+
+"
+                            root)
+                    nil (funcall file "info") nil 'silent)
+      (write-region "\
+... depotFile //depot/trunk/a/one.c
+... clientFile //ws/a/one.c
+... rev 9
+... haveRev 9
+... action edit
+... change default
+... type text
+
+... depotFile //depot/trunk/two.c
+... clientFile //ws/two.c
+... rev 1
+... haveRev none
+... action add
+... change 5
+... type text
+
+"
+                    nil (funcall file "opened") nil 'silent)
+      (write-region (concat "\
+... change 7
+... user swarm
+... desc Title
+
+More.
+
+... status pending
+"
+                            ;; A field without a value.
+                            "... shelved \n"
+                            "\
+... depotFile0 //depot/trunk/a/one.c
+... action0 edit
+... type0 text
+... rev0 9
+... fileSize0 4
+... digest0 AB12
+... depotFile1 //depot/trunk/two.c
+... action1 add
+... type1 text
+... rev1 1
+... fileSize1 5
+... digest1 CD34
+
+")
+                    nil (funcall file "described") nil 'silent)
+      (let ((records (syringe-p4--described directory 7)))
+        (should (equal (alist-get 'desc (car records)) "Title\n\nMore."))
+        (should (equal (alist-get 'shelved (car records)) ""))
+        ;; The number after the name of a field is left out, and the
+        ;; empty line at the end is no part of the last value.
+        (should (equal (mapcar (lambda (record)
+                                 (let-alist record
+                                   (list .depotFile .action .digest)))
+                               (cdr records))
+                       '(("//depot/trunk/a/one.c" "edit" "AB12")
+                         ("//depot/trunk/two.c" "add" "CD34")))))
+      ;; The workspace need not have a file where the depot has it.
+      (should (equal (mapcar (lambda (record)
+                               (let-alist record (list .path .haveRev)))
+                             (syringe-p4--opened directory))
+                     '(("a/one.c" "9") ("two.c" "none"))))
+      ;; Where p4 fails, there is one empty record.
+      (should (equal (syringe-p4--described directory 8) '(nil)))
+      (should (equal (syringe-p4-head directory '(review . 7)) "Title"))
+      (should (equal (syringe-p4-kind directory "") '(changelist . "default")))
+      (should (equal (syringe-p4-kind directory "5") '(changelist . "5")))
+      (should (equal (syringe-p4-kind directory "7") '(review . 7)))
+      (should-error (syringe-p4-kind directory "seven") :type 'user-error)
+      (should (equal (syringe-p4-root (funcall file "a"))
+                     (file-name-as-directory root)))
+      (should-not (syringe-p4-root "/"))
+      (let ((syringe-p4-program "syringe-test-no-such-program"))
+        (should-not (syringe-p4-root directory)))
+      (should (equal (syringe-p4-directory "/a/b/")
+                     (expand-file-name "!a!b" syringe-p4-reviews)))
+      (let ((copy (syringe-p4--copy directory "//depot/trunk/a/one.c#9")))
+        (should (equal (syringe--read-text copy) "before\n"))
+        (should (file-in-directory-p copy syringe-p4-reviews))
+        (should (equal (syringe-p4--copy directory "//depot/trunk/a/one.c#9")
+                       copy)))
+      (should-not (syringe-p4--copy directory "//depot/trunk/a/none.c#1"))
+      ;; A file that Perforce has was asked for once.
+      (should (equal (seq-filter (lambda (call) (string-prefix-p "print" call))
+                                 (syringe-test-lines (funcall file "calls")))
+                     (list (format "print -q -o %s //depot/trunk/a/one.c#9"
+                                   (syringe-p4--copy
+                                    directory "//depot/trunk/a/one.c#9"))
+                           (format "print -q -o %s //depot/trunk/a/none.c#1"
+                                   (expand-file-name
+                                    (md5 "//depot/trunk/a/none.c#1")
+                                    (file-name-directory
+                                     (syringe-p4--copy
+                                      directory
+                                      "//depot/trunk/a/one.c#9"))))))))))
+
 (provide 'syringe-test)
 ;;; syringe-test.el ends here
