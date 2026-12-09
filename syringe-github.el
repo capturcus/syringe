@@ -454,9 +454,8 @@ shown go away with it; they are kept on disk."
       (setq syringe--conversations (delq conversation syringe--conversations))
       (syringe--drop conversation)))
   (syringe--forget-pull-request)
-  (let ((file (syringe--github-file "chosen.eld")))
-    (make-directory (file-name-directory file) t)
-    (syringe--write-data file (if number (list :number number) (list :off t))))
+  (syringe--write-data (syringe--github-file "chosen.eld")
+                       (if number (list :number number) (list :off t)))
   (when number
     (syringe--take-pull-request number)))
 
