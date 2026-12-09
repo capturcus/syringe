@@ -4484,5 +4484,133 @@ newest version does not have their lines"
                                                  :type 'user-error))))
     (should (equal (mapcar #'car syringe-test-wrote) '(find)))))
 
+(ert-deftest syringe-test-swarm-versions ()
+  "A new version of a review is news, and the diff can be taken against an old one."
+  (syringe-test-with-swarm
+    (let* ((main "//depot/src/main.rs")
+           (newer (concat (string-join
+                           (mapcar #'syringe-test-line
+                                   (append (number-sequence 1 9)
+                                           (number-sequence 11 39)
+                                           (number-sequence 41 60)))
+                           "\n")
+                          "\n// the end\n")))
+      (syringe-test-post "piodul" "Why ten?"
+                         `((file . ,main) (rightLine . 10) (version . 1)))
+      (syringe-test-start-swarm)
+      (syringe-test-choose "vote up" #'syringe-submit-review)
+      (call-interactively (key-binding (kbd "C-c C-c")))
+      (syringe-mark-all-seen)
+      ;; Version 2 is without line 10 and has a line more at the end.
+      (syringe-test-new-version (cons "src/main.rs" newer))
+      (setf (alist-get 'isStale
+                       (alist-get 'vote
+                                  (alist-get 'me
+                                             (alist-get 'participants
+                                                        syringe-test-review))))
+            t)
+      (syringe-test-post "anna" "See the end."
+                         `((file . ,main) (rightLine . 59) (version . 2)))
+      (syringe--github-refresh)
+      (should (equal (mapcar (lambda (change)
+                               (cons (plist-get change :kind)
+                                     (syringe--change-label change)))
+                             syringe--changes)
+                     '((commits . "new version")
+                       (stale . "your vote is stale: a newer version came")
+                       (thread . "new thread"))))
+      (should (equal (syringe-test-status)
+                     "Review 77: Rework  (3 unseen, 0 pending)\n\
+You have version 1 of 2: unshelve the newest.  The diff shows the whole \
+change.  You voted up, on an older version.\n"))
+      ;; The thread on line 10 is not outdated: the files have the line.
+      (should-not (seq-some #'syringe-thread-outdated (syringe--threads)))
+      ;; A thread of a version that the files are not of says so.
+      (syringe-pull-request)
+      (should (string-search "on version 2, which you do not have yet"
+                             (syringe-test-text)))
+      (should (string-search "\nversion 2 by anna\n" (syringe-test-text)))
+      (quit-window)
+      ;; The robot hears of the version with the next message.
+      (syringe-test-dot 5)
+      (syringe-test-say "What is this?")
+      (should (string-prefix-p "The review on Swarm has a new version.  Once \
+I have unshelved it, the files are as that version has them.\n\
+This is a new conversation, about src/main.rs:5."
+                               (syringe-test-prompt)))
+      (syringe-test-answer "A function.")
+      (syringe-test-say "And this?")
+      (should (equal (syringe-test-prompt) "And this?"))
+      (syringe-test-answer "The same.")
+      (syringe-open-conversation)
+      ;; The workspace gets version 2.
+      (syringe-test-write "src/main.rs" newer)
+      (with-current-buffer (syringe-test-main)
+        (revert-buffer t t))
+      (syringe--github-refresh)
+      (should (string-search "You have version 2 of 2.  The diff shows the \
+whole change.  You voted up, on an older version.\n"
+                             (syringe-test-status)))
+      (should (equal (mapcar (lambda (thread)
+                               (cons (syringe-comment-body
+                                      (car (syringe-thread-comments thread)))
+                                     (syringe--thread-state thread)))
+                             (syringe--threads))
+                     '(("Why ten?" . "outdated") ("See the end."))))
+      ;; The diff against the version that you reviewed.
+      (should (equal (syringe-test-choose 0 #'syringe-diff-against)
+                     '("version 1, which you reviewed last"
+                       "the base: the whole change"
+                       "version 2")))
+      (should (equal (plist-get syringe--about :against) '(1 . 78)))
+      (let ((diff (syringe-test-diff)))
+        (should (string-search "The diff shows what changed since version 1."
+                               (syringe-test-status)))
+        (should (string-search (concat "\n-" (syringe-test-line 10
+                                                                "CHANGED ten")
+                                       "\n")
+                               diff))
+        (should (string-search "\n+// the end\n" diff))
+        ;; What version 1 had already is no change.
+        (should-not (string-search (syringe-test-line 40) diff))
+        (should-not (string-search "notes.txt" diff)))
+      ;; The outdated thread sits under the line that version 2 removed.
+      (should (equal (syringe-test-threads (get-buffer syringe--diff-buffer))
+                     (list (list (with-current-buffer syringe--diff-buffer
+                                   (goto-char (point-min))
+                                   (search-forward "\n-fn function_10")
+                                   (line-number-at-pos))
+                                 "1")
+                           (list (with-current-buffer syringe--diff-buffer
+                                   (goto-char (point-min))
+                                   (search-forward "\n+// the end")
+                                   (line-number-at-pos))
+                                 "2"))))
+      ;; A line that only version 1 has takes no comment.
+      (syringe-test-in-diff "-fn function_10")
+      (should (equal (cadr (should-error (syringe-add-comment)
+                                         :type 'user-error))
+                     "Only version 1 of the review has this line, and a \
+comment goes on the newest version"))
+      ;; The robot hears how you look at the change now.
+      (syringe-test-in-code "src/main.rs" 5)
+      (syringe-open-conversation)
+      (syringe-test-say "And now?")
+      (should (string-match-p "\\`From now on I look at the change in \
+another way\\.  .*I look only at what has changed since version 1 of the \
+review, which the shelved changelist 78 keeps: \"p4 diff -du FILE@=78\" \
+prints that for a file\\.\n\nMy message:\nAnd now\\?\\'"
+                              (syringe-test-prompt)))
+      (syringe-test-answer "Fine.")
+      (syringe-open-conversation)
+      ;; The review is saved with what its diff is taken against.
+      (should (equal (plist-get (plist-get (syringe-test-saved) :about)
+                                :against)
+                     '(1 . 78)))
+      (syringe-test-choose "the base" #'syringe-diff-against)
+      (should-not (plist-get syringe--about :against))
+      (should (string-search (concat "\n-" (syringe-test-line 40) "\n")
+                             (syringe-test-diff))))))
+
 (provide 'syringe-test)
 ;;; syringe-test.el ends here
