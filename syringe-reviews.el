@@ -24,10 +24,10 @@
 ;; and NAME.diff the diff as it was last shown.  NAME is the time the
 ;; review started.  The files are written after every change.
 
-(defun syringe--review-files (root)
+(defun syringe--review-files (system root)
   "Return the files of the saved reviews of the repository at ROOT.
-The newest comes first."
-  (let ((directory (syringe--directory root)))
+SYSTEM is what holds its code, `git' or `p4'.  The newest comes first."
+  (let ((directory (syringe--vc system 'directory root)))
     (and (file-directory-p directory)
          ;; The name of a file is the time its review started.
          (sort (directory-files directory t "\\.eld\\'")
@@ -60,10 +60,11 @@ The newest comes first."
 
 (defun syringe--new-review (root diff kind commit)
   "Start a review of DIFF, a diff of the repository at ROOT.
-KIND is the kind of the review; see `syringe--change-diff'.  COMMIT is
-the commit that is checked out, which the review belongs to."
+KIND is the kind of the review; see `syringe--vc'.  COMMIT is the
+commit that is checked out, which the review belongs to."
   (syringe--close-review)
-  (let* ((directory (syringe--directory root))
+  (let* ((system (syringe--system kind))
+         (directory (syringe--vc system 'directory root))
          (name (format-time-string "%Y%m%d-%H%M%S"))
          (file (expand-file-name (concat name ".eld") directory))
          (count 1))
@@ -79,7 +80,7 @@ the commit that is checked out, which the review belongs to."
           (list :created (format-time-string "%F %R")
                 :kind kind
                 :commit commit
-                :head (syringe--git root "log" "-1" "--format=%h %s")))
+                :head (syringe--vc system 'head root kind)))
     (syringe--fill-diff-buffer diff root)
     (syringe--github-open)
     (syringe--start-session)
@@ -121,10 +122,10 @@ checked out and the number of conversations."
          (about (plist-get data :about)))
     (format "%s  %-18s  %s  %d conversations"
             (plist-get about :created)
-            (pcase (plist-get about :kind)
-              ('unstaged "unstaged")
-              (revision (truncate-string-to-width
-                         (format "since %s" revision) 18 nil nil t)))
+            (let ((kind (plist-get about :kind)))
+              (truncate-string-to-width
+               (syringe--vc (syringe--system kind) 'label kind)
+               18 nil nil t))
             (truncate-string-to-width (or (plist-get about :head) "")
                                       50 nil nil t)
             (length (plist-get data :conversations)))))

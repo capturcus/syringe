@@ -157,7 +157,7 @@ current directory is in no git repository."
 
 (defun syringe--start (directory kind)
   "Start a review of KIND in the repository that contains DIRECTORY.
-KIND is `unstaged' or a revision; see `syringe--change-diff'.  Show
+KIND is `unstaged' or a revision; see `syringe--vc'.  Show
 the diff in the selected window, or in the window that already shows
 a diff.  The code window appears when it is first needed.
 
@@ -170,7 +170,8 @@ that was open is saved and closed.
 The review is saved as you go, and its diff follows the code: see
 `syringe--refresh-diff'."
   (let* ((root (syringe--repository directory))
-         (commit (syringe--git root "rev-parse" "HEAD"))
+         (system (syringe--system kind))
+         (commit (syringe--vc system 'commit root))
          (this (lambda (about)
                  (and (equal kind (plist-get about :kind))
                       (equal commit (plist-get about :commit)))))
@@ -186,18 +187,15 @@ The review is saved as you go, and its diff follows the code: see
                                             (ignore-errors
                                               (read (syringe--read-text file)))
                                             :about)))
-                           (syringe--review-files root)))
+                           (syringe--review-files system root)))
            (syringe--open-review saved root)
            (syringe--refresh-diff)
            (message "Syringe: opened the saved review of this commit"))
           (t
-           (let ((diff (syringe--change-diff root kind)))
+           (let ((diff (syringe--vc system 'changes root kind nil)))
              (when (string-empty-p diff)
-               (user-error
-                "Nothing to review: %s"
-                (pcase kind
-                  ('unstaged "no unstaged changes and no new files")
-                  (_ (format "nothing has changed since %s" kind)))))
+               (user-error "Nothing to review: %s"
+                           (syringe--vc system 'nothing kind)))
              (syringe--new-review root diff kind commit))))
     (syringe--show-diff-buffer)))
 
@@ -252,7 +250,7 @@ that is checked out.  The dots go to where their lines are now."
   (let* ((root (syringe--repository directory))
          (file (syringe--choose
                 "Review: "
-                (or (syringe--review-files root)
+                (or (syringe--review-files 'git root)
                     (user-error "This repository has no saved reviews"))
                 #'syringe--review-label)))
     (when file

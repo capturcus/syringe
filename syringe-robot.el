@@ -60,7 +60,7 @@ questions.  Read all of the change, in several steps if it is long.
 Then reply with the single word: ready"
   "What the robot is told when a review starts.
 %s stands for a sentence that says how to see the change under review;
-see `syringe--change-description'.
+see `syringe--vc'.
 Every conversation is held in the robot session that read this, so
 it works as the system prompt.  A change here applies to the next
 review, not to the running one."
@@ -84,8 +84,10 @@ review, not to the running one."
               (syringe-engine-send
                session
                (format syringe-brief
-                       (concat (syringe--change-description
-                                (plist-get syringe--about :kind))
+                       (concat (syringe--code 'description
+                                              (plist-get syringe--about :kind)
+                                              (plist-get syringe--about
+                                                         :against))
                                (syringe--pull-description)))
                syringe--root
                #'ignore

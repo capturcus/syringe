@@ -63,9 +63,13 @@ on the same line in the live code."
 (defvar syringe--about nil
   "Facts about the current review, a property list.
 :created is when it started and :kind what it reviews; see
-`syringe--change-diff'.  :commit is the commit the review belongs to
-and :head its short name and subject.  :changed is non-nil once the
-diff has changed since the robot read it.")
+`syringe--vc'.  :commit is the commit the review belongs to and :head
+its short name and subject.  :changed is non-nil once the diff has
+changed since the robot read it.
+
+A review on Swarm has versions.  :against is nil while its diff shows
+the whole change, and (VERSION . CHANGELIST) while it shows what
+changed since an earlier version, which that changelist keeps.")
 
 (defvar syringe--root nil
   "Root directory of the repository under review.")
@@ -179,6 +183,42 @@ have seen since stays in the list, marked, until the next load.")
 (defconst syringe--summary-buffer "*syringe-summary*"
   "Name of the buffer in which the summary of a review is typed.")
 
+;;;; Where the code is kept, and where it is reviewed
+
+(defun syringe--system (&optional kind)
+  "Return what holds the code of a review of KIND: `git' or `p4'.
+Without KIND, that is the open review.  The kind of a review of a
+Perforce workspace is a cons; see `syringe-p4-kind'."
+  (if (consp (or kind (plist-get syringe--about :kind))) 'p4 'git))
+
+(defun syringe--vc (system operation &rest args)
+  "Call OPERATION of SYSTEM, `git' or `p4', with ARGS.
+The operations, each a function syringe-git-OPERATION and a function
+syringe-p4-OPERATION:
+
+  (directory ROOT)
+      Return the directory with the saved reviews.
+  (commit ROOT)
+      Return the commit that is checked out, which a review belongs
+      to, or nil where a review belongs to none.
+  (head ROOT KIND)
+      Return a line that names what is under review.
+  (changes ROOT KIND AGAINST)
+      Return the diff that a review of KIND shows.  AGAINST is as in
+      `syringe--about'.
+  (description KIND AGAINST)
+      Return sentences that tell the robot how to see the change.
+  (label KIND)
+      Return a few words that say what a review of KIND reviews.
+  (nothing KIND)
+      Return the words that say why a review of KIND has no changes."
+  (apply (intern (format "syringe-%s-%s" system operation)) args))
+
+(defun syringe--code (operation &rest args)
+  "Call OPERATION of what holds the code of the open review, with ARGS.
+See `syringe--vc'."
+  (apply #'syringe--vc (syringe--system) operation args))
+
 ;;;; Git and files
 
 (defun syringe--git (root &rest args)
@@ -200,8 +240,10 @@ Return its output without the final newline, or nil if git failed."
         (user-error "Git diff failed: %s" (string-trim (buffer-string))))
       (buffer-string))))
 
-(defun syringe--directory (root)
-  "Return the directory with the saved reviews of the repository at ROOT."
+(defun syringe-git-directory (root)
+  "Return the directory with the saved reviews of the repository at ROOT.
+It is in the directory .git of the repository, so a review is never
+committed."
   (expand-file-name "syringe"
                     (or (syringe--git root "rev-parse" "--absolute-git-dir")
                         (user-error "No git repository at %s" root))))
@@ -213,7 +255,8 @@ Return its output without the final newline, or nil if git failed."
 (defun syringe--github-file (name)
   "Return the file NAME among the files that are kept about GitHub."
   (expand-file-name name (expand-file-name "github"
-                                           (syringe--directory syringe--root))))
+                                           (syringe--code 'directory
+                                                          syringe--root))))
 
 (defun syringe--pull-file ()
   "Return the file with what is kept about the pull request of the review."

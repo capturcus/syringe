@@ -278,12 +278,19 @@ Files that git ignores are left out."
                  "\0" t)
    ""))
 
-;; A review has a kind, which says what it reviews.  It is `unstaged'
-;; for the changes that are not staged, or a revision, a string as it
-;; was typed, for everything that has changed since that revision.  The
-;; two functions below are all that depends on it.
+;; The kind of a review in a git repository is `unstaged' for the
+;; changes that are not staged, or a revision, a string as it was
+;; typed, for everything that has changed since that revision.
 
-(defun syringe--change-diff (root kind)
+(defun syringe-git-commit (root)
+  "Return the commit that is checked out in the repository at ROOT."
+  (syringe--git root "rev-parse" "HEAD"))
+
+(defun syringe-git-head (root _kind)
+  "Return the short name and the subject of the commit checked out at ROOT."
+  (syringe--git root "log" "-1" "--format=%h %s"))
+
+(defun syringe-git-changes (root kind _against)
   "Return the diff that a review of KIND shows for the repository at ROOT.
 It shows the code as it is now: the work that is not committed and
 the files that git does not track are part of it.  A review of the
@@ -306,7 +313,7 @@ after it above the diff, as `git log' prints them."
                                     (_ (list kind))))
           (syringe--untracked-diff root)))
 
-(defun syringe--change-description (kind)
+(defun syringe-git-description (kind _against)
   "Return a sentence that tells the robot how to see the change of KIND."
   (pcase kind
     ('unstaged "The change is my work that is not committed: what the \
@@ -322,19 +329,32 @@ ls-files --others --exclude-standard\" lists those.  The command \"git log \
 read them too."
                kind kind kind))))
 
+(defun syringe-git-label (kind)
+  "Return a few words that say what a review of KIND reviews."
+  (pcase kind
+    ('unstaged "unstaged")
+    (_ (format "since %s" kind))))
+
+(defun syringe-git-nothing (kind)
+  "Return the words that say why a review of KIND has no changes."
+  (pcase kind
+    ('unstaged "no unstaged changes and no new files")
+    (_ (format "nothing has changed since %s" kind))))
+
 (defun syringe--current-p ()
   "Return non-nil if the open review is of the commit that is checked out."
   (and syringe--file
        (equal (plist-get syringe--about :commit)
-              (syringe--git syringe--root "rev-parse" "HEAD"))))
+              (syringe--code 'commit syringe--root))))
 
 (defun syringe--refresh-diff ()
   "Take the diff of the open review again and show it.
 The conversations stay: their dots are drawn again in the new diff.
 Do nothing if the diff has not changed."
   (when (and syringe--file (get-buffer syringe--diff-buffer))
-    (let ((diff (syringe--change-diff syringe--root
-                                      (plist-get syringe--about :kind))))
+    (let ((diff (syringe--code 'changes syringe--root
+                               (plist-get syringe--about :kind)
+                               (plist-get syringe--about :against))))
       (with-current-buffer syringe--diff-buffer
         (unless (equal diff (syringe--shown-diff))
           ;; Keep the buffer and every window that shows it on the line
@@ -391,10 +411,9 @@ the commit that is checked out? ")
     (let ((before syringe--about))
       (setq syringe--about
             (plist-put (plist-put (copy-sequence before)
-                                  :commit (syringe--git syringe--root
-                                                        "rev-parse" "HEAD"))
-                       :head (syringe--git syringe--root
-                                           "log" "-1" "--format=%h %s")))
+                                  :commit (syringe--code 'commit syringe--root))
+                       :head (syringe--code 'head syringe--root
+                                            (plist-get before :kind))))
       ;; If the diff cannot be taken, the review stays where it was.
       (condition-case err
           (syringe--refresh-diff)
