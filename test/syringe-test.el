@@ -4104,5 +4104,87 @@ Swarm.  "
       (should (equal syringe--file file))
       (should (equal (length syringe--conversations) 1)))))
 
+(ert-deftest syringe-test-swarm-review ()
+  "A review of a review on Swarm shows its versions, comments and threads."
+  (syringe-test-with-swarm
+    (let* ((main "//depot/src/main.rs")
+           ;; Swarm keeps the number of a line as it was sent.
+           (ten (syringe-test-post
+                 "piodul" "Why ten?"
+                 `((file . ,main) (rightLine . "10") (version . 1))))
+           (answer (syringe-test-post
+                    "anna" "Because."
+                    `((file . ,main) (rightLine . 10) (version . 1)
+                      (comment . ,ten))))
+           (general (syringe-test-post "bob" "A general comment."))
+           ;; Swarm gives the comments a page at a time.
+           (syringe-swarm--page-size 3))
+      (syringe-test-post "bob" "Why remove it?"
+                         `((file . ,main) (leftLine . 40) (version . 1))
+                         "open")
+      (syringe-test-post "bob" "This file."
+                         '((file . "//depot/notes.txt") (version . 1)))
+      ;; On Swarm an answer can have answers of its own.
+      (syringe-test-post "piodul" "I see."
+                         `((file . ,main) (rightLine . 10) (version . 1)
+                           (comment . ,(number-to-string answer))))
+      (syringe-test-post "anna" "Noted." `((comment . ,general)))
+      (syringe-test-post "piodul" "Say more." '((attribute . "description")))
+      (syringe-start syringe-test-root "77" 'p4)
+      (should (equal (plist-get syringe--about :kind) '(review . 77)))
+      ;; The robot is told of the workspace and of the review.
+      (let ((prompt (syringe-test-prompt)))
+        (dolist (words '("a review on Swarm that I unshelved into it"
+                         "\"p4 describe -S -s 77\""
+                         "The change is review 77 on Swarm, \
+https://swarm.example.com/reviews/77."
+                         "\"curl -s -u me: \
+https://swarm.example.com/api/v9/reviews/77\""))
+          (ert-info (words)
+            (should (string-search words prompt)))))
+      (syringe-test-answer "ready")
+      ;; The description of the review stands where the messages of
+      ;; the commits do.
+      (should (string-prefix-p "Review 77\n\n    Rework\n\n    Why.\n\n\
+Review 77: Rework  (8 unseen, 0 pending)\n\
+You have version 1 of 1.  The diff shows the whole change.\n\
+diff --git a/notes.txt b/notes.txt\n"
+                               (syringe-test-diff)))
+      (should (equal (plist-get syringe--pull-request :state) '\needs\ review))
+      (should (equal (plist-get syringe--pull-request :commits)
+                     '(("1" . "by anna"))))
+      ;; The threads sit under their lines; a thread about a whole file
+      ;; under its first line.
+      (syringe-test-in-code "notes.txt" 1)
+      (should (equal (syringe-test-threads (current-buffer)) '((1 "5"))))
+      (syringe-test-in-code "src/main.rs" 10)
+      (should (equal (syringe-test-threads (current-buffer)) '((10 "1"))))
+      (should (equal (mapcar #'cdr (syringe-test-threads
+                                    (get-buffer syringe--diff-buffer)))
+                     '(("5") ("1") ("4"))))
+      ;; The answers of a thread are in one row, the oldest first.
+      (syringe-open-thread)
+      (should (equal (syringe-test-text)
+                     "piodul  1 day ago  new thread\n  Why ten?\n\
+anna  1 day ago  new reply\n  Because.\n\
+piodul  1 day ago  new reply\n  I see.\n> \n"))
+      ;; Swarm has tasks where GitHub has resolved threads.
+      (should-error (syringe-resolve-thread) :type 'user-error)
+      (syringe-open-thread)
+      (syringe-pull-request)
+      (let ((view (syringe-test-text)))
+        (dolist (words '("Review 77: Rework\nneeds review  by anna  "
+                         "\nbob  1 day ago  new comment\n  A general comment.\n"
+                         "\nanna  1 day ago  answers bob  new comment\n  \
+Noted.\n"
+                         "\npiodul  1 day ago  on the description  \
+new comment\n  Say more.\n"
+                         "\nversion 1 by anna\n"
+                         "\nsrc/main.rs:40 (removed)\n"
+                         "\nbob  1 day ago  task: open  new thread\n  \
+Why remove it?\n"))
+          (ert-info (words)
+            (should (string-search words view))))))))
+
 (provide 'syringe-test)
 ;;; syringe-test.el ends here
