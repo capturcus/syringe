@@ -4410,5 +4410,66 @@ newest version does not have their lines"
                              (syringe-swarm--pending syringe-test-root 77))
                      '("Twenty?"))))))
 
+(ert-deftest syringe-test-swarm-tasks ()
+  "A comment on Swarm is made a task and taken through the states of one."
+  (syringe-test-with-swarm
+    (let* ((main "//depot/src/main.rs")
+           (ten (syringe-test-post
+                 "piodul" "Why ten?"
+                 `((file . ,main) (rightLine . 10) (version . 1))))
+           (state (lambda ()
+                    (alist-get 'taskState (car syringe-test-comments))))
+           (thread (lambda () (car (syringe--threads)))))
+      (syringe-test-post "anna" "Because."
+                         `((file . ,main) (rightLine . 10) (version . 1)
+                           (comment . ,ten)))
+      (syringe-test-start-swarm)
+      (syringe-mark-all-seen)
+      ;; From the line above the thread, the task is the first comment.
+      (syringe-test-in-code "src/main.rs" 10)
+      (should-error (syringe-reopen-task) :type 'user-error)
+      (syringe-advance-task)
+      (should (equal (car syringe-test-wrote)
+                     '("PATCH" "/api/v9/comments/1" ("taskState=open"))))
+      (should (equal (funcall state) "open"))
+      (syringe-advance-task)
+      (should (equal (funcall state) "addressed"))
+      (should-not (syringe-thread-resolved (funcall thread)))
+      (should (equal (syringe--thread-state (funcall thread))
+                     "task: addressed"))
+      ;; A verified task is what a resolved thread is on GitHub.
+      (syringe-advance-task)
+      (should (equal (funcall state) "verified"))
+      (should (syringe-thread-resolved (funcall thread)))
+      (should (syringe--folded-p (funcall thread)))
+      (should-error (syringe-advance-task) :type 'user-error)
+      (syringe-reopen-task)
+      (should (equal (funcall state) "open"))
+      (syringe-toggle-task)
+      (should (equal (funcall state) "comment"))
+      ;; What you do yourself is no news.
+      (should-not (syringe--unseen))
+      ;; In the thread, the task is the comment at point.
+      (syringe-open-thread)
+      (goto-char (point-min))
+      (search-forward "Because.")
+      (syringe-toggle-task)
+      (should (equal (car syringe-test-wrote)
+                     '("PATCH" "/api/v9/comments/2" ("taskState=open"))))
+      (should (string-search "anna  1 day ago  task: open\n  Because.\n"
+                             (syringe-test-text)))
+      (syringe-open-thread)
+      (should-not (syringe--unseen))
+      ;; What others do with the task of a thread is.
+      (setf (alist-get 'taskState (car syringe-test-comments)) "addressed")
+      (syringe--github-refresh)
+      (should (equal (mapcar (lambda (change)
+                               (cons (plist-get change :kind)
+                                     (syringe--change-label change)))
+                             syringe--changes)
+                     '((task . "task: addressed"))))
+      (syringe-open-thread)
+      (should (string-search "task: addressed" (syringe-test-text))))))
+
 (provide 'syringe-test)
 ;;; syringe-test.el ends here
