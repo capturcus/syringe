@@ -436,9 +436,11 @@ line is found by how it reads, as a dot finds its line: the thread
 may have been started on another commit than the one that is checked
 out.  The diff has the line only if it shows that very line of the
 file, not one that reads the same; a removed line, which no file has,
-is found in the diff by how it reads alone.  A thread about a whole
-file sits under the first line of the file, and in the diff under the
-line that names the file."
+is found in the diff by how it reads alone, and so is the line of an
+outdated thread that the code has lost: the thread then sits under
+the removed line, next to what came in its place.  A thread about a
+whole file sits under the first line of the file, and in the diff
+under the line that names the file."
   (let* ((path (syringe-thread-path thread))
          (text (syringe-thread-text thread))
          (left (eq (syringe-thread-side thread) 'left))
@@ -451,8 +453,10 @@ line that names the file."
                           (format "^\\+\\+\\+ b/%s$" (regexp-quote path))
                           nil t)
                          (pos-bol))))
-                 (left
-                  (syringe--diff-find path text t (syringe-thread-line thread)))
+                 ((or left (syringe-thread-outdated thread))
+                  (or (and (not left) (syringe--diff-find-code-line line))
+                      (syringe--diff-find path text t
+                                          (syringe-thread-line thread))))
                  (t (syringe--diff-find-code-line line))))
           ((or left
                (not (equal path (file-relative-name buffer-file-name
