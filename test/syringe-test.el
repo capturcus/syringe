@@ -998,6 +998,11 @@ diff --git a/two.txt b/two.txt
           (height (lambda () (frame-height syringe--popup))))
       ;; A new conversation is its header line and its prompt.
       (should (= (funcall height) 2))
+      ;; A window system keeps a frame four lines high and may give it
+      ;; bars of its own, unless the frame says otherwise.
+      (should (eql (frame-parameter syringe--popup 'min-height) 1))
+      (dolist (bar '(menu-bar-lines tool-bar-lines tab-bar-lines))
+        (should (eql (frame-parameter syringe--popup bar) 0)))
       ;; What is typed counts, and a line that is wrapped counts as
       ;; often as it is wrapped: this one takes three lines.
       (funcall type "one\ntwo")
@@ -2307,6 +2312,32 @@ See `syringe-test-call-with-pull-request'."
                        (frame-parameter frame 'syringe-window))))
             syringe--thread-frames))
 
+(defmacro syringe-test-in-pixels (&rest body)
+  "Run BODY as on a window system, where a letter is 8 pixels wide and 17 high.
+The terminal of the tests has one pixel to a letter.  Here whatever
+tells where something is in pixels answers as a window system does."
+  (declare (indent 0) (debug t))
+  `(let ((place (symbol-function 'pos-visible-in-window-p))
+         (scale (lambda (edges)
+                  (pcase-let ((`(,left ,top ,right ,bottom) edges))
+                    (list (* 8 left) (* 17 top) (* 8 right) (* 17 bottom))))))
+     (cl-letf (((symbol-function 'pos-visible-in-window-p)
+                (lambda (&rest arguments)
+                  (pcase (apply place arguments)
+                    (`(,x ,y . ,rest) `(,(* 8 x) ,(* 17 y) . ,rest))
+                    (other other))))
+               ((symbol-function 'window-pixel-edges)
+                (lambda (&optional window)
+                  (funcall scale (window-edges window))))
+               ((symbol-function 'window-body-pixel-edges)
+                (lambda (&optional window)
+                  (funcall scale (window-body-edges window))))
+               ((symbol-function 'window-default-line-height)
+                (lambda (&optional _window) 17))
+               ((symbol-function 'frame-char-width)
+                (lambda (&optional _frame) 8)))
+       ,@body)))
+
 (defun syringe-test-text ()
   "Return the text of the current buffer."
   (buffer-substring-no-properties (point-min) (point-max)))
@@ -2489,6 +2520,16 @@ See `syringe-test-call-with-pull-request'."
       (should (equal (overlay-get overlay 'after-string)
                      (make-string 7 ?\n)))
       (should (equal (frame-height frame) 5))
+      ;; The frame is its text alone.  A window system would give it
+      ;; fringes and a scroll bar, which the room has no place for.
+      (dolist (fringe '(left-fringe right-fringe))
+        (should (eql (frame-parameter frame fringe) 0)))
+      (dolist (bars '(vertical-scroll-bars horizontal-scroll-bars))
+        (should-not (frame-parameter frame bars)))
+      ;; Nor does it mark where point is while the cursor is elsewhere.
+      (should-not (buffer-local-value 'cursor-in-non-selected-windows
+                                      (window-buffer
+                                       (frame-root-window frame))))
       ;; Line 10 is the tenth line of the window; the border is under
       ;; it and the frame under the border.
       (should (equal (frame-parameter frame 'top) (+ top 11)))
@@ -2544,6 +2585,54 @@ anna  1 day ago  new reply\n  Because.\n> \n"))
       (syringe--arrange-threads)
       (should (equal (frame-parameter (syringe-test-thread-frame "T1") 'top)
                      (+ top 1))))))
+
+(ert-deftest syringe-test-thread-frames-in-pixels ()
+  "On a window system the frame of a thread is put in its place in pixels."
+  (syringe-test-with-pull-request
+    (plist-put syringe-test-pull :threads
+               (append (plist-get syringe-test-pull :threads)
+                       (list (syringe-test-thread
+                              "T5" 59 (syringe-test-line 60)
+                              (list (syringe-test-comment "C6" "bob" "Last."))))))
+    (syringe-test-start)
+    (syringe-test-in-code "src/main.rs" 1)
+    (setq header-line-format "src > main.rs")
+    (syringe--arrange-threads)
+    (let* ((window (selected-window))
+           (left (nth 0 (window-body-edges window)))
+           (top (nth 1 (window-body-edges window)))
+           (wanted (lambda (id)
+                     (cddr (seq-find (lambda (want)
+                                       (equal id (syringe-thread-id (car want))))
+                                     (syringe-test-in-pixels
+                                       (syringe--wanted-thread-frames
+                                        window)))))))
+      ;; Line 10 is the tenth line of text under the header line.  The
+      ;; room starts under it, and the text of the frame a line and a
+      ;; column into the room; the size is in lines and columns.
+      (should (equal (funcall wanted "T1")
+                     (list (* 8 (1+ left)) (* 17 (+ top 11))
+                           (- (window-body-width window) 2) 5 t)))
+      ;; The thread on line 20 comes after seven more lines.
+      (should (equal (nth 1 (funcall wanted "T2")) (* 17 (+ top 28))))
+      ;; The same when the line is out of sight above the window, and
+      ;; the place is told by the line below the thread.
+      (set-window-start window (syringe--line-start 10))
+      (goto-char (syringe--line-start 14))
+      (syringe--arrange-threads)
+      (should (equal (nth 1 (funcall wanted "T1")) (* 17 (+ top 1))))
+      ;; A thread whose line is the last one of the window is brought
+      ;; in by as many lines as its room takes, not by as many pixels.
+      (goto-char (syringe--line-start 58))
+      (set-window-start window (syringe--line-start 21))
+      (syringe--arrange-threads)
+      (should-not (funcall wanted "T5"))
+      (syringe-test-in-pixels
+        (syringe--scroll-room-in window 5))
+      (should (= (syringe--window-row (point) window)
+                 (- (window-body-height window) 6)))
+      (syringe--arrange-threads)
+      (should (equal (nth 3 (funcall wanted "T5")) 3)))))
 
 (ert-deftest syringe-test-thread-frames-two-widths ()
   "A thread under lines of two windows of different widths resizes no frame.

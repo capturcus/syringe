@@ -219,8 +219,10 @@ part of the window.  For its height, see `syringe--popup-fit'."
     ;; The width comes first: it decides where the lines are wrapped.
     (syringe--popup-fit)))
 
-(defun syringe--make-child-frame (frame)
-  "Return a new frame that floats over FRAME and is not on the screen yet."
+(defun syringe--make-child-frame (frame &optional parameters)
+  "Return a new frame that floats over FRAME and is not on the screen yet.
+PARAMETERS are parameters that the frame gets besides those of every
+such frame."
   ;; Perspective gives every new frame perspectives of its own.  When
   ;; the frame is deleted it kills them with their buffers, and Emacs
   ;; deletes this frame when the buffer that it shows is killed.
@@ -229,7 +231,8 @@ part of the window.  For its height, see `syringe--popup-fit'."
     ;; Making a frame may select it.
     (with-selected-frame frame
       (make-frame
-       `((parent-frame . ,frame)
+       `(,@parameters
+         (parent-frame . ,frame)
          (minibuffer . ,(minibuffer-window frame))
          (visibility . nil)
          ;; The frame comes on the screen while the cursor is somewhere
@@ -241,7 +244,24 @@ part of the window.  For its height, see `syringe--popup-fit'."
          ;; A terminal draws a border around a child frame that is
          ;; decorated.  A window system would give it a title.
          (undecorated . ,(display-graphic-p frame))
-         (child-frame-border-width . 1))))))
+         (child-frame-border-width . 1)
+         ;; A window system may give a new frame bars of its own, and
+         ;; keeps a frame at least four lines high unless it is told
+         ;; that less will do.
+         (menu-bar-lines . 0)
+         (tool-bar-lines . 0)
+         (tab-bar-lines . 0)
+         (min-height . 1))))))
+
+(defun syringe--border-inside (frame)
+  "Return how many pixels the border of FRAME takes inside it, on each side.
+FRAME is a frame that floats over another.  On a window system its
+border is a part of it: its text starts that far from its corner.  A
+terminal draws the border around the frame, in the column and the
+line next to it."
+  (if (display-graphic-p frame)
+      (frame-parameter frame 'child-frame-border-width)
+    0))
 
 (defun syringe--frame-show (frame buffer)
   "Make FRAME, which has one window, show BUFFER.

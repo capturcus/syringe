@@ -45,6 +45,9 @@ Rules:
 - Be brief.  Write plain text: no headings and no tables.
 - I edit the code while we talk.  Before you rely on something you
   read earlier, read the file again.
+- Never use sentences like "it's X, not Y" or "it's not Y, it's X".
+  Never tell me what something is NOT. Tell me what something IS.
+  You can use examples or clearly differentiate oppositions.
 
 The review has several conversations, each about one line, and all of
 them are held here, one message at a time.  A message of mine says so

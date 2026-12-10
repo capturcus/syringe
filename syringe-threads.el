@@ -537,9 +537,35 @@ The current buffer is the diff or visits a file of the review."
                                     (syringe--thread-title thread)))
         (syringe-github-mode)
         (setq syringe--thread thread
-              mode-line-format nil)
+              mode-line-format nil
+              ;; A window system marks where point is in every window
+              ;; that the cursor is not in, so in every thread on the
+              ;; screen.  A terminal shows the cursor alone.
+              cursor-in-non-selected-windows nil)
         (syringe--redraw)
         (current-buffer))))
+
+(defun syringe--make-thread-frame ()
+  "Return a new frame for a thread, which is not on the screen yet.
+The frame is its text and its border and nothing else, so that it
+can be counted in columns and lines on a window system as in a
+terminal, and fits the room that is drawn for it."
+  (let ((frame (syringe--make-child-frame
+                (syringe--main-frame)
+                ;; A window system gives a frame these by itself.
+                '((left-fringe . 0)
+                  (right-fringe . 0)
+                  (vertical-scroll-bars . nil)
+                  (horizontal-scroll-bars . nil)))))
+    ;; A terminal draws the border with letters, in the face `border'.
+    ;; A window system draws a line, which it fills with the background
+    ;; of another face; that face has none, and the line would not
+    ;; show.  It gets the color that a terminal draws the border in.
+    (when (display-graphic-p frame)
+      (set-face-attribute 'child-frame-border frame :background
+                          (face-attribute 'border :foreground frame
+                                          'default)))
+    frame))
 
 (defun syringe--free-thread-frame (&optional taken)
   "Return a frame for a thread that is not among the frames TAKEN.
@@ -548,9 +574,7 @@ Prefer one that is not on the screen, and make one if there is none."
                           syringe--thread-frames)))
     (or (seq-find (lambda (frame) (not (frame-visible-p frame))) free)
         (car free)
-        (let ((frame (syringe--make-child-frame (syringe--main-frame))))
-          (push frame syringe--thread-frames)
-          frame))))
+        (car (push (syringe--make-thread-frame) syringe--thread-frames)))))
 
 (defun syringe--thread-rows (thread width)
   "Return how many lines THREAD takes in a frame that is WIDTH columns wide."
@@ -585,12 +609,17 @@ Prefer one that is not on the screen, and make one if there is none."
                 (count-screen-lines nil nil nil
                                     (frame-root-window frame)))))))
 
+(defun syringe--thread-width (window)
+  "Return how many columns the frame of a thread is wide under a line of WINDOW.
+That leaves a column on each side of it, for the border of the frame."
+  (- (window-body-width window) 2))
+
 (defun syringe--thread-height (thread window)
   "Return how many lines the frame of THREAD is high under a line of WINDOW.
 That is as many as the thread takes, and at most what leaves WINDOW a
 line of code and the border of the frame."
   (min (- (window-body-height window) 3)
-       (syringe--thread-rows thread (- (window-body-width window) 2))))
+       (syringe--thread-rows thread (syringe--thread-width window))))
 
 (defun syringe--folded-line (thread)
   "Return the line that shows THREAD while it is folded.
@@ -704,54 +733,69 @@ below for the border of the frame."
                  room (overlay-get overlay 'after-string))
           (overlay-put overlay 'after-string room))))))
 
+(defun syringe--window-row (position window)
+  "Return the line of the text of WINDOW that shows POSITION, or nil.
+The first line of the text is line 0.  Return nil if WINDOW does not
+show POSITION."
+  ;; Emacs says where a position is on the screen in pixels, counted
+  ;; from the top of the window: what the window has above its text, a
+  ;; header line or a tab line, is in that count.  A terminal has one
+  ;; pixel to a line, a window system as many as a line is high.
+  (when-let* ((place (pos-visible-in-window-p position window t)))
+    (/ (- (nth 1 place)
+          (- (nth 1 (window-body-pixel-edges window))
+             (nth 1 (window-pixel-edges window))))
+       (window-default-line-height window))))
+
 (defun syringe--wanted-thread-frames (window)
   "Return the frames that the threads under the lines of WINDOW need now.
-Each is (THREAD WINDOW LEFT TOP WIDTH HEIGHT WHOLE): where the frame
-goes, in columns and lines of the main frame, and how big it is.
-WHOLE is non-nil if the frame shows all of the thread: a thread near
-the bottom of WINDOW gets only the lines that are left there, and
-none if not even one is left."
-  (pcase-let* ((`(,left ,top ,right ,bottom) (window-body-edges window))
-               ;; How many lines WINDOW has above its text: a header
-               ;; line, a tab line.  Emacs says where a position is on
-               ;; the screen counted from the top of the window, and
-               ;; they are in that count.
-               (over (- top (nth 1 (window-edges window))))
+Each is (THREAD WINDOW LEFT TOP WIDTH HEIGHT WHOLE): where the text
+of the frame starts, in pixels of the main frame, and how many
+columns and lines the frame has.  In a terminal a letter is one
+pixel wide and high.  WHOLE is non-nil if the frame shows all of the
+thread: a thread near the bottom of WINDOW gets only the lines that
+are left there, and none if not even one is left."
+  (pcase-let* ((`(,left ,top . ,_) (window-body-pixel-edges window))
+               (lines (window-body-height window))
+               (line-height (window-default-line-height window))
                (wanted nil))
     (with-current-buffer (window-buffer window)
       (dolist (overlay (syringe--thread-overlays))
         (let* ((room (overlay-get overlay 'after-string))
-               (below (pos-visible-in-window-p (overlay-end overlay) window t))
-               (line (pos-visible-in-window-p (overlay-start overlay) window
-                                              t))
+               (below (syringe--window-row (overlay-end overlay) window))
+               (line (syringe--window-row (overlay-start overlay) window))
                ;; The first line of the room, counted from the first
                ;; line of text of the window.  It is told by the line
                ;; above the room.  The line below tells it only if that
                ;; line is out of sight: when the room runs out of the
                ;; window, Emacs says that the line below is on the last
                ;; line.
-               (row (cond (line (- (+ (nth 1 line)
-                                      (max 1 (count-screen-lines
-                                              (overlay-start overlay)
-                                              (save-excursion
-                                                (goto-char
-                                                 (overlay-start overlay))
-                                                (pos-eol))
-                                              nil window)))
-                                   over))
-                          (below (- (nth 1 below)
+               (row (cond (line (+ line
+                                   (max 1 (count-screen-lines
+                                           (overlay-start overlay)
+                                           (save-excursion
+                                             (goto-char
+                                              (overlay-start overlay))
+                                             (pos-eol))
+                                           nil window))))
+                          (below (- below
                                     (seq-count (lambda (char) (eq char ?\n))
-                                               room)
-                                    over)))))
+                                               room))))))
           (when row
             (dolist (thread (overlay-get overlay 'syringe-threads))
               (if (syringe--folded-p thread)
                   (setq row (1+ row))
                 (let* ((height (syringe--thread-height thread window))
-                       (shown (min height (- bottom top row 2))))
+                       (shown (min height (- lines row 2))))
                   (when (and (>= row 0) (> shown 0))
-                    (push (list thread window (1+ left) (+ top row 1)
-                                (- right left 2) shown (= shown height))
+                    ;; The text starts a column and a line into the
+                    ;; room, which leaves the border its place.
+                    (push (list thread window
+                                (+ left (frame-char-width
+                                         (window-frame window)))
+                                (+ top (* (1+ row) line-height))
+                                (syringe--thread-width window)
+                                shown (= shown height))
                           wanted))
                   (setq row (+ row height 2)))))))))
     wanted))
@@ -779,8 +823,9 @@ goes back to the main frame."
              (frame (or (seq-find (lambda (frame) (funcall shows frame want))
                                   taken)
                         (car (push (syringe--free-thread-frame taken) taken))))
-             (geometry `((left . ,(* left (frame-char-width main)))
-                         (top . ,(* top (frame-char-height main)))
+             (border (syringe--border-inside frame))
+             (geometry `((left . ,(- left border))
+                         (top . ,(- top border))
                          (width . ,width)
                          (height . ,height))))
         (syringe--frame-show frame (syringe--thread-buffer thread))
@@ -852,15 +897,13 @@ is its first line."
   ;; count leaves out the room of the threads further up.  What a
   ;; window shows from a given start is counted right.
   (let* ((height (window-body-height window))
-         (over (- (nth 1 (window-body-edges window))
-                  (nth 1 (window-edges window))))
          (line (pos-bol))
          (end (pos-eol))
          (start (window-start window)))
     (while (and (< start line)
-                (let ((place (pos-visible-in-window-p end window t)))
-                  (or (null place)
-                      (> (+ (- (nth 1 place) over) 1 rows) height))))
+                (let ((row (syringe--window-row end window)))
+                  (or (null row)
+                      (> (+ row 1 rows) height))))
       (setq start (save-excursion
                     (goto-char start)
                     (forward-line 1)
