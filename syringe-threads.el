@@ -437,11 +437,12 @@ What tells of the change is dimmed, wherever it is drawn."
 A frame that is in use names its thread and the window that the
 thread is under in its parameters `syringe-thread' and `syringe-window'.")
 
-(defun syringe--thread-overlays ()
+(defun syringe--thread-overlays (&optional start end)
   "Return the overlays of the current buffer that hold threads, from the top.
-Each holds the threads under one line, in its property `syringe-threads'."
+Each holds the threads under one line, in its property `syringe-threads'.
+With START and END, return only those that have text between the two."
   (sort (seq-filter (lambda (overlay) (overlay-get overlay 'syringe-threads))
-                    (overlays-in (point-min) (point-max)))
+                    (overlays-in (or start (point-min)) (or end (point-max))))
         (lambda (a b) (< (overlay-start a) (overlay-start b)))))
 
 (defun syringe--threads-at-line ()
@@ -770,7 +771,15 @@ are left there, and none if not even one is left."
                (line-height (window-default-line-height window))
                (wanted nil))
     (with-current-buffer (window-buffer window)
-      (dolist (overlay (syringe--thread-overlays))
+      ;; This runs after every command.  To say where a line below the
+      ;; window is, Emacs lays out the window all the way down, and a
+      ;; long diff has many lines with threads there.  A thread has a
+      ;; frame only if the window shows its line or the line after its
+      ;; room, so only the lines with threads from the line above the
+      ;; window to its end are asked about.
+      (dolist (overlay (syringe--thread-overlays
+                        (max (point-min) (1- (window-start window)))
+                        (min (point-max) (1+ (window-end window t)))))
         (let* ((room (overlay-get overlay 'after-string))
                (below (syringe--window-row (overlay-end overlay) window))
                (line (syringe--window-row (overlay-start overlay) window))
