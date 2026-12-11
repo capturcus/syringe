@@ -353,5 +353,20 @@ comes back after the command, if point is still on a line with a dot."
 
 (add-hook 'minibuffer-setup-hook #'syringe--popup-yield)
 
+(defun syringe--draw-message ()
+  "Have Emacs draw what the echo area says while the cursor floats.
+This runs after every command.  In a terminal the echo area belongs
+to the frame under the one that the cursor is in, and Emacs draws
+only the frame of the cursor when nothing else has changed.  What a
+command says with `message' is drawn all the same, but not what
+Emacs says of an error: without this, a command that refuses in the
+popup or in a thread would seem to do nothing."
+  (when (and (frame-parent)
+             (not (display-graphic-p))
+             (current-message))
+    (force-window-update (minibuffer-window))))
+
+(add-hook 'post-command-hook #'syringe--draw-message)
+
 (provide 'syringe-popup)
 ;;; syringe-popup.el ends here
