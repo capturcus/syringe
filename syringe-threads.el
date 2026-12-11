@@ -504,18 +504,20 @@ buffer and go."
   "Put the threads of the pull request under their lines in this buffer.
 The current buffer is the diff or visits a file of the review."
   (mapc #'delete-overlay (syringe--thread-overlays))
-  (dolist (thread (syringe--threads))
-    (when-let* ((position (syringe--thread-position thread)))
-      (save-excursion
-        (goto-char position)
-        (let ((overlay (or (seq-find (lambda (overlay)
-                                       (overlay-get overlay 'syringe-threads))
-                                     (overlays-in (pos-bol) (pos-bol 2)))
-                           (make-overlay (pos-bol) (pos-bol 2) nil t nil))))
-          (overlay-put overlay 'evaporate t)
-          (overlay-put overlay 'syringe-threads
-                       (append (overlay-get overlay 'syringe-threads)
-                               (list thread)))))))
+  (syringe--reading-once
+    (dolist (thread (syringe--threads))
+      (when-let* ((position (syringe--thread-position thread)))
+        (save-excursion
+          (goto-char position)
+          (let ((overlay (or (seq-find (lambda (overlay)
+                                         (overlay-get overlay
+                                                      'syringe-threads))
+                                       (overlays-in (pos-bol) (pos-bol 2)))
+                             (make-overlay (pos-bol) (pos-bol 2) nil t nil))))
+            (overlay-put overlay 'evaporate t)
+            (overlay-put overlay 'syringe-threads
+                         (append (overlay-get overlay 'syringe-threads)
+                                 (list thread))))))))
   (let ((threads (and (syringe--thread-overlays) t)))
     (unless (eq threads syringe-thread-lines-mode)
       (syringe-thread-lines-mode (if threads 1 -1)))))

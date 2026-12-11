@@ -114,6 +114,32 @@ none.  The current buffer is the diff."
        nil))
     found))
 
+(defvar syringe--disk-lines nil
+  "The lines of the files that `syringe--disk-lines' has read, or nil.
+A hash table from the name of a file to its lines while the body of
+`syringe--reading-once' runs, and nil the rest of the time.")
+
+(defmacro syringe--reading-once (&rest body)
+  "Run BODY, in which `syringe--disk-lines' reads no file a second time.
+This is for looking in the diff for the lines of many conversations
+or threads, of which many are about the same file."
+  (declare (indent 0) (debug t))
+  `(let ((syringe--disk-lines (make-hash-table :test #'equal)))
+     ,@body))
+
+(defun syringe--disk-lines (file)
+  "Return the lines of FILE of the review as it is on disk, as a vector.
+Return nil if there is no such file."
+  (or (and syringe--disk-lines (gethash file syringe--disk-lines))
+      (let* ((path (expand-file-name file syringe--root))
+             (lines (and (file-regular-p path)
+                         (with-temp-buffer
+                           (insert-file-contents path)
+                           (syringe--lines)))))
+        (when syringe--disk-lines
+          (puthash file lines syringe--disk-lines))
+        lines)))
+
 (defun syringe--diff-find-code-line (conversation)
   "Return the start of the line of the diff that shows the line of CONVERSATION.
 That is a line of the file as it is now, which CONVERSATION remembers
@@ -126,11 +152,7 @@ that line of the file or it does not.  A line of the diff that only
 reads the same is another line: a closing brace reads the same all
 over a file."
   (let* ((file (syringe-conversation-code-file conversation))
-         (path (expand-file-name file syringe--root))
-         (lines (and (file-regular-p path)
-                     (with-temp-buffer
-                       (insert-file-contents path)
-                       (syringe--lines))))
+         (lines (syringe--disk-lines file))
          (index (and lines (syringe--find-code-line conversation lines))))
     (when index
       (syringe--each-diff-line
@@ -178,14 +200,15 @@ is only in the diff is lost when the diff does not have the line."
   (when-let* ((buffer (get-buffer syringe--diff-buffer)))
     (with-current-buffer buffer
       (mapc #'delete-overlay (syringe--dots))
-      (dolist (conversation syringe--conversations)
-        (let ((position (syringe--diff-position conversation)))
-          (setf (syringe-conversation-diff-dot conversation) nil)
-          (when (and (syringe-conversation-diff-text conversation)
-                     (not (syringe-conversation-code-file conversation)))
-            (setf (syringe-conversation-lost conversation) (null position)))
-          (when position
-            (syringe--make-dot conversation buffer position))))
+      (syringe--reading-once
+        (dolist (conversation syringe--conversations)
+          (let ((position (syringe--diff-position conversation)))
+            (setf (syringe-conversation-diff-dot conversation) nil)
+            (when (and (syringe-conversation-diff-text conversation)
+                       (not (syringe-conversation-code-file conversation)))
+              (setf (syringe-conversation-lost conversation) (null position)))
+            (when position
+              (syringe--make-dot conversation buffer position)))))
       (syringe--sync))))
 
 (defun syringe--at-pull-request-p ()
