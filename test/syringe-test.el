@@ -2612,8 +2612,7 @@ tells where something is in pixels answers as a window system does."
                                        (frame-root-window frame))))
       ;; Line 10 is the tenth line of the window; the border is under
       ;; it and the frame under the border.
-      (should (equal (frame-parameter frame 'top) (+ top 11)))
-      (should (equal (frame-parameter frame 'left) (1+ left)))
+      (should (equal (frame-position frame) (cons (1+ left) (+ top 11))))
       (should (equal (frame-width frame) (- (window-body-width window) 2)))
       (should (equal (with-current-buffer (window-buffer
                                            (frame-root-window frame))
@@ -2621,7 +2620,7 @@ tells where something is in pixels answers as a window system does."
                      "piodul  1 day ago  new thread\n  Why ten?\n\
 anna  1 day ago  new reply\n  Because.\n> \n"))
       ;; The thread on line 20 comes after seven more lines.
-      (should (equal (frame-parameter (syringe-test-thread-frame "T2") 'top)
+      (should (equal (cdr (frame-position (syringe-test-thread-frame "T2")))
                      (+ top 28)))
       ;; A folded thread is one line, and has no frame.
       (goto-char (syringe--line-start 9))
@@ -2635,7 +2634,7 @@ anna  1 day ago  new reply\n  Because.\n> \n"))
         (should (= (length room) (1+ (window-max-chars-per-line window))))
         (should (eq (get-text-property (1- (length room)) 'face room)
                     'syringe-thread-folded)))
-      (should (equal (frame-parameter (syringe-test-thread-frame "T2") 'top)
+      (should (equal (cdr (frame-position (syringe-test-thread-frame "T2")))
                      (+ top 22)))
       ;; A thread whose line is out of sight has no frame on the screen.
       (goto-char (point-max))
@@ -2656,14 +2655,14 @@ anna  1 day ago  new reply\n  Because.\n> \n"))
       (should (= top (1+ (nth 1 (window-edges window)))))
       ;; Line 10 is still the tenth line of text; the border is under
       ;; it and the frame under the border.
-      (should (equal (frame-parameter (syringe-test-thread-frame "T1") 'top)
+      (should (equal (cdr (frame-position (syringe-test-thread-frame "T1")))
                      (+ top 11)))
       ;; The same when the line is out of sight above the window, and
       ;; the place is told by the line below the thread.
       (set-window-start window (syringe--line-start 10))
       (goto-char (syringe--line-start 14))
       (syringe--arrange-threads)
-      (should (equal (frame-parameter (syringe-test-thread-frame "T1") 'top)
+      (should (equal (cdr (frame-position (syringe-test-thread-frame "T1")))
                      (+ top 1))))))
 
 (ert-deftest syringe-test-thread-frames-in-pixels ()

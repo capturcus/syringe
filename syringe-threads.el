@@ -845,16 +845,24 @@ goes back to the main frame."
                                   taken)
                         (car (push (syringe--free-thread-frame taken) taken))))
              (border (syringe--border-inside frame))
-             (geometry `((left . ,(- left border))
-                         (top . ,(- top border))
-                         (width . ,width)
-                         (height . ,height))))
+             (x (- left border))
+             (y (- top border)))
         (syringe--frame-show frame (syringe--thread-buffer thread))
-        (unless (seq-every-p (lambda (pair)
-                               (equal (cdr pair)
-                                      (frame-parameter frame (car pair))))
-                             geometry)
-          (modify-frame-parameters frame geometry))
+        (cond ((not (and (= width (frame-width frame))
+                         (= height (frame-height frame))))
+               (modify-frame-parameters frame `((left . ,x)
+                                                (top . ,y)
+                                                (width . ,width)
+                                                (height . ,height))))
+              ;; A frame moves whenever the lines above it do, so with
+              ;; every line that its window scrolls.  A terminal draws
+              ;; the whole screen again when a frame gets a new place
+              ;; through its parameters.  Moved like this, the frame
+              ;; costs only what has changed on the screen, but Emacs
+              ;; has to be told to look at it.
+              ((not (equal (cons x y) (frame-position frame)))
+               (set-frame-position frame x y)
+               (force-window-update (frame-root-window frame))))
         (set-frame-parameter frame 'syringe-thread (syringe-thread-id thread))
         (set-frame-parameter frame 'syringe-window window)
         ;; This runs after every command, and mostly the frame shows
