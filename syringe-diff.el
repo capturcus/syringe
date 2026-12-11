@@ -140,6 +140,14 @@ Return nil if there is no such file."
           (puthash file lines syringe--disk-lines))
         lines)))
 
+(defun syringe--diff-shows-file-p (file)
+  "Return non-nil if the diff has lines of FILE as it is now.
+The current buffer is the diff."
+  (save-excursion
+    (goto-char (point-min))
+    (re-search-forward (format "^\\+\\+\\+ \\(?:b/\\)?%s$" (regexp-quote file))
+                       nil t)))
+
 (defun syringe--diff-find-code-line (conversation)
   "Return the start of the line of the diff that shows the line of CONVERSATION.
 That is a line of the file as it is now, which CONVERSATION remembers
@@ -152,7 +160,10 @@ that line of the file or it does not.  A line of the diff that only
 reads the same is another line: a closing brace reads the same all
 over a file."
   (let* ((file (syringe-conversation-code-file conversation))
-         (lines (syringe--disk-lines file))
+         ;; Most threads of a pull request are about files that the diff
+         ;; of one commit does not show, and those need not be read.
+         (lines (and (syringe--diff-shows-file-p file)
+                     (syringe--disk-lines file)))
          (index (and lines (syringe--find-code-line conversation lines))))
     (when index
       (syringe--each-diff-line
