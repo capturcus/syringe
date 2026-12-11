@@ -1165,6 +1165,32 @@ the choice has.  Return the choices that were offered, in order."
     ;; Git does not see the saved review.
     (should (equal (syringe-test-git "status" "--porcelain") ""))))
 
+(ert-deftest syringe-test-saved-when-idle ()
+  "A change waits for Emacs to be idle, but not when the file is needed.
+Writing the files takes long where they are on the network, so the
+key that changes the review does not write them."
+  (syringe-test-with-repository
+    (syringe-test-start)
+    (let* ((file syringe--file)
+           (on-disk (lambda ()
+                      (length (plist-get (read (syringe--read-text file))
+                                         :conversations)))))
+      (syringe-test-saved)
+      (should-not syringe--save-timer)
+      (syringe-test-dot 10)
+      (should (= (funcall on-disk) 0))
+      (should (memq syringe--save-timer timer-idle-list))
+      ;; The saved reviews are listed to be read.
+      (syringe--review-files 'git syringe-test-root)
+      (should (= (funcall on-disk) 1))
+      (should-not syringe--save-timer)
+      ;; A review that is closed has nothing left to save.
+      (syringe-test-dot 30)
+      (should (= (funcall on-disk) 1))
+      (syringe--close-review)
+      (should (= (funcall on-disk) 2))
+      (should-not syringe--save-timer))))
+
 (ert-deftest syringe-test-restore ()
   "A saved review is opened from the list, with its conversations and dots."
   (syringe-test-with-repository
