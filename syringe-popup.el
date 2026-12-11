@@ -273,6 +273,13 @@ Return non-nil if it showed another buffer before."
       ;; Whatever else is shown from the frame goes to another window.
       (set-window-dedicated-p window t))))
 
+(defun syringe--frame-hide (frame)
+  "Take FRAME off the screen, if it is on it."
+  ;; Emacs draws all its windows anew after a frame was made invisible,
+  ;; also when the frame was invisible before.
+  (when (frame-visible-p frame)
+    (make-frame-invisible frame)))
+
 (defun syringe--popup-raise ()
   "Put the popup on the screen, over the frames of the threads.
 The cursor stays where it is."
@@ -338,7 +345,7 @@ or the frame of a thread."
 If the cursor is in it, it leaves first; see `syringe--popup-leave'."
   (when (frame-live-p syringe--popup)
     (syringe--popup-leave)
-    (make-frame-invisible syringe--popup)))
+    (syringe--frame-hide syringe--popup)))
 
 (defun syringe--popup-yield ()
   "Close the popup when the minibuffer is entered from outside of it.
