@@ -498,7 +498,7 @@ and what the last submit could not do."
                    (plist-put syringe--seen :commits
                               (mapcar #'car (plist-get pull :commits))))
              (syringe--github-show)
-             (syringe--save)
+             (syringe--save-soon)
              (message "Syringe: %s has %d unseen changes%s"
                       (syringe--forge 'name number) (length (syringe--unseen))
                       (if syringe--said (concat ".  " syringe--said) ""))

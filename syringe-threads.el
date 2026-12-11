@@ -421,7 +421,7 @@ What tells of the change is dimmed, wherever it is drawn."
               (syringe--dim (prop-match-beginning match)
                             (prop-match-end match)))))))
     (syringe--show-status)
-    (syringe--save)))
+    (syringe--save-soon)))
 
 ;;;; GitHub: threads under their lines
 
@@ -943,7 +943,7 @@ thread that has the number, counted from 1."
         (window (selected-window)))
     (when (syringe--folded-p thread)
       (setf (alist-get id syringe--folds nil nil #'equal) nil)
-      (syringe--save))
+      (syringe--save-soon))
     (let* ((shown (lambda ()
                     (syringe--arrange-threads)
                     (seq-find (lambda (frame)
@@ -1343,7 +1343,7 @@ stays so until the thread has news."
           (not (syringe--folded-p thread)))
     (when syringe--thread
       (select-frame-set-input-focus (frame-parent)))
-    (syringe--save)
+    (syringe--save-soon)
     (syringe--arrange-threads)))
 
 (defun syringe--github-show ()

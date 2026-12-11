@@ -308,7 +308,7 @@ file.  Then no dot is where it belongs, and every line is looked for."
                        (1- (syringe-conversation-code-line conversation)))))))))
       (when lines
         (syringe--sync)
-        (syringe--save)))))
+        (syringe--save-soon)))))
 
 (defun syringe--file-saved ()
   "Follow the saving of the current buffer, if its file is in the review.
@@ -391,7 +391,7 @@ line shows it."
   "Note that you have gone to CONVERSATION: a green dot turns blue."
   (when (eq (syringe-conversation-state conversation) 'unread)
     (syringe--set-state conversation 'read)
-    (syringe--save)))
+    (syringe--save-soon)))
 
 (defun syringe--drop (conversation)
   "Take CONVERSATION off the screen.
@@ -418,7 +418,7 @@ conversation, it still knows."
     (delete-process syringe--session-process))
   (syringe--drop conversation)
   (syringe--ask-next)
-  (syringe--save))
+  (syringe--save-soon))
 
 (defun syringe--file-title ()
   "Return the current buffer's file relative to its repository, or its name."
@@ -547,7 +547,7 @@ a dot wherever the comment is drawn."
            (when-let* ((position (syringe--diff-position conversation)))
              (syringe--make-dot conversation (get-buffer syringe--diff-buffer)
                                 position))))
-    (syringe--save)
+    (syringe--save-soon)
     conversation))
 
 (defun syringe-toggle-dot ()

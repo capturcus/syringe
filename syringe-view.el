@@ -193,7 +193,7 @@ is marked.  A change is seen once the cursor has been on it;
   (interactive)
   (mapc #'syringe--see (syringe--unseen))
   (syringe--github-show)
-  (syringe--save))
+  (syringe--save-soon))
 
 (defun syringe-github-quit ()
   "Leave the view of the pull request, or the window of a thread."

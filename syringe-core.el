@@ -401,11 +401,20 @@ directory of their own."
 answered.  Send your message again.")))))
     conversation))
 
+(defvar syringe--save-timer nil
+  "The timer that saves the review once Emacs is idle, or nil.")
+
+(defconst syringe--save-delay 1
+  "How long Emacs must be idle before a changed review is saved, in seconds.")
+
 (defun syringe--save ()
   "Save the current review, if there is one, to its file.
 What is kept about its pull request goes to a file of its own, with
 the conversations about comments on GitHub: they belong to the pull
 request and not to the review."
+  (when (timerp syringe--save-timer)
+    (cancel-timer syringe--save-timer)
+    (setq syringe--save-timer nil))
   (when syringe--file
     (let ((data (lambda (conversations)
                   (mapcar #'syringe--conversation-data conversations))))
@@ -425,6 +434,17 @@ request and not to the review."
                :conversations (funcall data
                                        (seq-filter #'syringe-conversation-item
                                                    syringe--conversations))))))))
+
+(defun syringe--save-soon ()
+  "Save the current review once Emacs is idle.
+That is how a change to the review is saved: writing the files takes
+long enough to be felt in the key that made the change, above all
+where the files are on the network.  Whatever closes the review or
+reads its files saves it first with `syringe--save', which does not
+wait."
+  (unless (timerp syringe--save-timer)
+    (setq syringe--save-timer
+          (run-with-idle-timer syringe--save-delay nil #'syringe--save))))
 
 (add-hook 'kill-emacs-hook #'syringe--save)
 

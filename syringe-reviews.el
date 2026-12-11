@@ -28,6 +28,10 @@
 (defun syringe--review-files (system root)
   "Return the files of the saved reviews of the repository at ROOT.
 SYSTEM is what holds its code, `git' or `p4'.  The newest comes first."
+  ;; The files are about to be read, and the open review, which has
+  ;; one of them, may still wait to be saved.
+  (when syringe--save-timer
+    (syringe--save))
   (let ((directory (syringe--vc system 'directory root)))
     (and (file-directory-p directory)
          ;; The name of a file is the time its review started.

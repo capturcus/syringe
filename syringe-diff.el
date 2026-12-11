@@ -327,7 +327,7 @@ Do nothing if the diff has not changed."
           ;; code is not what it read.
           (setq syringe--about (plist-put syringe--about :changed t))
           (syringe--write-text (syringe--diff-file syringe--file) diff)
-          (syringe--save))))))
+          (syringe--save-soon))))))
 
 (defun syringe--refresh-if-current ()
   "Take the diff again if the review is of the commit that is checked out.
@@ -370,7 +370,7 @@ the commit that is checked out? ")
         (error (setq syringe--about before)
                (signal (car err) (cdr err))))))
   (syringe--github-refresh)
-  (syringe--save))
+  (syringe--save-soon))
 
 (defun syringe-diff-against ()
   "Choose what the diff of a review on Swarm is taken against.
@@ -406,7 +406,7 @@ none is loaded")))
              (syringe--code 'description
                             (plist-get syringe--about :kind)
                             (plist-get syringe--about :against))))
-    (syringe--save)))
+    (syringe--save-soon)))
 
 (provide 'syringe-diff)
 ;;; syringe-diff.el ends here

@@ -205,7 +205,7 @@ ROLE is `user', `robot' or `error'."
     (when (buffer-live-p buffer)
       (with-current-buffer buffer
         (syringe--render-message role text))))
-  (syringe--save))
+  (syringe--save-soon))
 
 (defun syringe-chat-send ()
   "Send the text typed after the prompt to the robot.

@@ -110,7 +110,7 @@ is free for the first message that waited for it."
   (message "Syringe: %s"
            (if ok "the robot has read the diff" syringe--session-error))
   (force-mode-line-update t)
-  (syringe--save)
+  (syringe--save-soon)
   (syringe--ask-next))
 
 (defun syringe--session-indicator ()
@@ -326,7 +326,7 @@ waits."
                 (syringe--set-state conversation 'unread)
                 (message "Syringe: the robot answered in %s"
                          (syringe-conversation-title conversation))))
-         (syringe--save)))
+         (syringe--save-soon)))
   (when (eq conversation syringe--stopping)
     (setq syringe--stopping nil))
   (syringe--ask-next))

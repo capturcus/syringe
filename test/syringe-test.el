@@ -1126,7 +1126,10 @@ diff --git a/two.txt b/two.txt
 ;;;; Saved reviews
 
 (defun syringe-test-saved ()
-  "Return what the file of the open review holds."
+  "Return what the file of the open review holds once Emacs has been idle.
+A review that changed is saved then, and a test does not wait."
+  (when (timerp syringe--save-timer)
+    (timer-event-handler syringe--save-timer))
   (read (syringe--read-text syringe--file)))
 
 (defun syringe-test-choose (choice function)
