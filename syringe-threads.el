@@ -527,11 +527,19 @@ The current buffer is the diff or visits a file of the review."
                 (syringe--in-review-p))
         (syringe--put-threads)))))
 
+(defvar syringe--thread-buffers (make-hash-table :test #'equal)
+  "The buffers that show threads, by the id of the thread.")
+
 (defun syringe--thread-buffer (thread)
   "Return the buffer that shows THREAD, creating it if needed."
-  (or (seq-find (lambda (buffer)
-                  (eq thread (buffer-local-value 'syringe--thread buffer)))
-                (syringe--github-buffers))
+  ;; The threads are arranged after every command, and that asks for
+  ;; the buffer of each thread many times.  Going through all buffers
+  ;; for each made every key slow once Emacs had a hundred of them.  A
+  ;; thread is found by its id: loading the pull request again makes
+  ;; the threads anew, and their buffers are kept.
+  (let ((buffer (gethash (syringe-thread-id thread) syringe--thread-buffers)))
+    (if (buffer-live-p buffer)
+        buffer
       (with-current-buffer (generate-new-buffer
                             (format " *syringe-thread %s*"
                                     (syringe--thread-title thread)))
@@ -542,8 +550,10 @@ The current buffer is the diff or visits a file of the review."
               ;; that the cursor is not in, so in every thread on the
               ;; screen.  A terminal shows the cursor alone.
               cursor-in-non-selected-windows nil)
+        (puthash (syringe-thread-id thread) (current-buffer)
+                 syringe--thread-buffers)
         (syringe--redraw)
-        (current-buffer))))
+        (current-buffer)))))
 
 (defun syringe--make-thread-frame ()
   "Return a new frame for a thread, which is not on the screen yet.

@@ -2668,6 +2668,31 @@ that is not on the screen."
         (syringe--arrange-threads))
       (should (= resized 0)))))
 
+(ert-deftest syringe-test-thread-arranging-many-buffers ()
+  "Arranging the threads costs no more when Emacs has many more buffers.
+It runs after every command and looks up the buffer of each thread
+many times; a lookup that went through every buffer made each key
+slow in a session with a hundred of them."
+  (syringe-test-with-pull-request
+    (syringe-test-start)
+    (syringe-test-in-code "src/main.rs" 1)
+    (syringe--arrange-threads)
+    (let ((consed (lambda ()
+                    ;; Once to settle what the last command changed.
+                    (syringe--arrange-threads)
+                    (let ((before (car (memory-use-counts))))
+                      (syringe--arrange-threads)
+                      (- (car (memory-use-counts)) before))))
+          (extra nil))
+      (should (syringe-test-thread-frame "T1"))
+      (let ((few (funcall consed)))
+        (unwind-protect
+            (progn
+              (dotimes (_ 300)
+                (push (generate-new-buffer " *syringe-test-extra*") extra))
+              (should (= (funcall consed) few)))
+          (mapc #'kill-buffer extra))))))
+
 (ert-deftest syringe-test-thread-typing-two-widths ()
   "Typing in a thread under lines of two windows of different widths.
 What is typed may make the thread higher, so its lines are counted
