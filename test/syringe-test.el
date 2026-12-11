@@ -880,6 +880,27 @@ has changed, and the echo area is not in that frame."
         (run-hooks 'post-command-hook)
         (should (= drawn 1))))))
 
+(ert-deftest syringe-test-popup-hidden-once ()
+  "A popup that is off the screen is not taken off it again.
+The popup closes whenever the cursor comes to a line without a dot.
+After a frame was made invisible Emacs goes through all its windows,
+whether or not the frame was on the screen."
+  (syringe-test-with-repository
+    (syringe-test-start)
+    (syringe-test-dot 10)
+    (should (syringe--popup-open-p))
+    (let ((hide (symbol-function 'make-frame-invisible))
+          (hidden 0))
+      (cl-letf (((symbol-function 'make-frame-invisible)
+                 (lambda (&rest arguments)
+                   (cl-incf hidden)
+                   (apply hide arguments))))
+        (syringe--popup-hide)
+        (should-not (syringe--popup-open-p))
+        (syringe--popup-hide)
+        (syringe--popup-hide))
+      (should (= hidden 1)))))
+
 (ert-deftest syringe-test-popup-without-perspectives ()
   "Perspective is not told of the popup, which is no frame to work in."
   (syringe-test-with-repository
