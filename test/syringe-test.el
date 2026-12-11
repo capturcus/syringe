@@ -2885,6 +2885,36 @@ the diff does not show is not read."
       ;; The file is read again the next time: it may have changed.
       (should (= (funcall reads #'syringe--put-threads) 1)))))
 
+(ert-deftest syringe-test-thread-frames-left-alone ()
+  "Arranging the threads tells Emacs nothing when nothing has changed.
+It runs after every command.  Emacs goes through all its windows
+after a frame was made invisible, and draws a window anew that was
+told where to start, whether or not that changed anything."
+  (syringe-test-with-pull-request
+    (syringe-test-start)
+    (syringe-test-in-code "src/main.rs" 1)
+    (syringe--arrange-threads)
+    ;; A folded thread has no frame: the one that T1 had is spare.
+    (goto-char (syringe--line-start 9))
+    (syringe-fold-thread)
+    (syringe--arrange-threads)
+    (should-not (syringe-test-thread-frame "T1"))
+    (should (syringe-test-thread-frame "T2"))
+    (should (seq-remove #'frame-visible-p syringe--thread-frames))
+    (let* ((told nil)
+           (telling (lambda (name)
+                      (let ((function (symbol-function name)))
+                        (lambda (&rest arguments)
+                          (push name told)
+                          (apply function arguments))))))
+      (cl-letf (((symbol-function 'make-frame-invisible)
+                 (funcall telling 'make-frame-invisible))
+                ((symbol-function 'set-window-start)
+                 (funcall telling 'set-window-start)))
+        (syringe--arrange-threads)
+        (syringe--arrange-threads))
+      (should-not told))))
+
 (ert-deftest syringe-test-thread-typing-two-widths ()
   "Typing in a thread under lines of two windows of different widths.
 What is typed may make the thread higher, so its lines are counted
