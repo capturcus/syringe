@@ -850,6 +850,36 @@ diff --git a/two.txt b/two.txt
       ;; again, so the cursor can still be sent there.
       (should (equal (reverse told) '(t raise nil))))))
 
+(ert-deftest syringe-test-popup-error-message ()
+  "What Emacs says of an error is drawn while the cursor is in the popup.
+A terminal Emacs draws only the frame of the cursor when nothing else
+has changed, and the echo area is not in that frame."
+  (syringe-test-with-repository
+    (syringe-test-start)
+    (syringe-test-dot 10)
+    (should (syringe--in-popup-p))
+    (let* ((update (symbol-function 'force-window-update))
+           (said nil)
+           (drawn 0))
+      (cl-letf (((symbol-function 'current-message)
+                 (lambda () said))
+                ((symbol-function 'force-window-update)
+                 (lambda (&optional object)
+                   (when (eq object (minibuffer-window))
+                     (cl-incf drawn))
+                   (funcall update object))))
+        ;; Nothing is said.
+        (run-hooks 'post-command-hook)
+        (should (= drawn 0))
+        ;; A command has failed.
+        (setq said "End of buffer")
+        (run-hooks 'post-command-hook)
+        (should (= drawn 1))
+        ;; In the main frame Emacs draws the echo area by itself.
+        (syringe--popup-leave)
+        (run-hooks 'post-command-hook)
+        (should (= drawn 1))))))
+
 (ert-deftest syringe-test-popup-without-perspectives ()
   "Perspective is not told of the popup, which is no frame to work in."
   (syringe-test-with-repository
