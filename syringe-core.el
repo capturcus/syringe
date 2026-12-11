@@ -483,13 +483,29 @@ With it the line is found again as a dot finds its line; see
    :code-line (syringe-thread-line thread)
    :code-above (syringe-thread-above thread)))
 
+(defvar syringe--last-lines nil
+  "What `syringe--lines' returned last: (BUFFER TICK . LINES), or nil.
+TICK counts the changes that the text of BUFFER had seen by then.")
+
 (defun syringe--lines ()
-  "Return the lines of the current buffer as a vector of strings."
-  (save-restriction
-    (widen)
-    (vconcat (split-string (buffer-substring-no-properties
-                            (point-min) (point-max))
-                           "\n"))))
+  "Return the lines of the current buffer as a vector of strings.
+The vector must not be changed: the same one is returned for as long
+as the same buffer is asked and its text stays as it is."
+  ;; Every dot and every thread of a file asks for the lines of its
+  ;; buffer, one after the other, and a long file takes long to split.
+  (let ((tick (buffer-chars-modified-tick)))
+    (unless (and (eq (car syringe--last-lines) (current-buffer))
+                 (eql (cadr syringe--last-lines) tick))
+      (setq syringe--last-lines
+            (cons (current-buffer)
+                  (cons tick
+                        (save-restriction
+                          (widen)
+                          (vconcat (split-string
+                                    (buffer-substring-no-properties
+                                     (point-min) (point-max))
+                                    "\n")))))))
+    (cddr syringe--last-lines)))
 
 (defun syringe--line-start (index)
   "Return the position where line INDEX of the current buffer starts.
