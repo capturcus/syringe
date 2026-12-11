@@ -2693,6 +2693,55 @@ slow in a session with a hundred of them."
               (should (= (funcall consed) few)))
           (mapc #'kill-buffer extra))))))
 
+(ert-deftest syringe-test-thread-frames-out-of-sight ()
+  "Lines with threads that a window does not show are not asked where they are.
+The frames are put in their places after every command.  To say
+where a line below a window is, Emacs lays out the window down to
+its last line, and a long diff has many such lines."
+  (syringe-test-with-pull-request
+    (syringe-test-start)
+    (syringe-test-in-code "src/main.rs" 1)
+    (syringe--arrange-threads)
+    (let* ((window (selected-window))
+           (row (symbol-function 'syringe--window-row))
+           (asked (lambda ()
+                    (let ((count 0))
+                      (cl-letf (((symbol-function 'syringe--window-row)
+                                 (lambda (&rest arguments)
+                                   (cl-incf count)
+                                   (apply row arguments)))
+                                ;; An Emacs that runs without a screen
+                                ;; does not work out where a window
+                                ;; ends.  This one is 38 lines high and
+                                ;; starts at the first line.
+                                ((symbol-function 'window-end)
+                                 (lambda (&rest _)
+                                   (syringe--line-start 38))))
+                        (syringe--wanted-thread-frames window))
+                      count)))
+           (few (funcall asked)))
+      (should (> few 0))
+      ;; Ten more threads, all under lines below the window.
+      (plist-put syringe-test-pull :threads
+                 (append (plist-get syringe-test-pull :threads)
+                         (mapcar (lambda (line)
+                                   (syringe-test-thread
+                                    (format "B%d" line) line
+                                    (syringe-test-line (1+ line))
+                                    (list (syringe-test-comment
+                                           (format "D%d" line) "bob"
+                                           "Below."))))
+                                 (number-sequence 50 59))))
+      (syringe-test-reload)
+      (syringe--arrange-threads)
+      (should (= (length (syringe-test-threads (syringe-test-main))) 12))
+      (should (= (funcall asked) few))
+      ;; They get their frames when the window comes to them.
+      (goto-char (syringe--line-start 49))
+      (set-window-start window (syringe--line-start 45))
+      (syringe--arrange-threads)
+      (should (syringe-test-thread-frame "B50")))))
+
 (ert-deftest syringe-test-thread-typing-two-widths ()
   "Typing in a thread under lines of two windows of different widths.
 What is typed may make the thread higher, so its lines are counted
