@@ -2914,6 +2914,38 @@ told where to start, whether or not that changed anything."
         (syringe--arrange-threads))
       (should-not told))))
 
+(ert-deftest syringe-test-thread-frames-move ()
+  "A frame that moves with its line is moved and gets no parameters.
+The frames move with every line that the window scrolls, and a
+terminal draws the whole screen again when a frame gets a new place
+through its parameters."
+  (syringe-test-with-pull-request
+    (syringe-test-start)
+    (syringe-test-in-code "src/main.rs" 1)
+    (syringe--arrange-threads)
+    (let* ((window (selected-window))
+           (frame (syringe-test-thread-frame "T1"))
+           (place (frame-position frame))
+           (size (cons (frame-width frame) (frame-height frame)))
+           (modify (symbol-function 'modify-frame-parameters))
+           (given nil))
+      (cl-letf (((symbol-function 'modify-frame-parameters)
+                 (lambda (frame parameters)
+                   (setq given (append (seq-intersection
+                                        (mapcar #'car parameters)
+                                        '(left top width height))
+                                       given))
+                   (funcall modify frame parameters))))
+        ;; The window scrolls by two lines.
+        (goto-char (syringe--line-start 5))
+        (set-window-start window (syringe--line-start 2))
+        (syringe--arrange-threads))
+      (should-not given)
+      (should (eq (syringe-test-thread-frame "T1") frame))
+      (should (equal (frame-position frame)
+                     (cons (car place) (- (cdr place) 2))))
+      (should (equal (cons (frame-width frame) (frame-height frame)) size)))))
+
 (ert-deftest syringe-test-thread-typing-two-widths ()
   "Typing in a thread under lines of two windows of different widths.
 What is typed may make the thread higher, so its lines are counted
