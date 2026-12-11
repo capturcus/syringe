@@ -857,7 +857,10 @@ goes back to the main frame."
           (modify-frame-parameters frame geometry))
         (set-frame-parameter frame 'syringe-thread (syringe-thread-id thread))
         (set-frame-parameter frame 'syringe-window window)
-        (when whole
+        ;; This runs after every command, and mostly the frame shows
+        ;; its thread from the top already.  Emacs draws a window anew
+        ;; when it is told where to start, whatever it is told.
+        (when (and whole (/= (window-start (frame-root-window frame)) 1))
           (set-window-start (frame-root-window frame) 1))
         (make-frame-visible frame)))
     (dolist (frame syringe--thread-frames)
@@ -865,7 +868,7 @@ goes back to the main frame."
         (when (eq frame (selected-frame))
           (select-frame-set-input-focus main))
         (set-frame-parameter frame 'syringe-thread nil)
-        (make-frame-invisible frame)))
+        (syringe--frame-hide frame)))
     ;; A frame that is put on the screen goes over the others.
     (when (syringe--popup-open-p)
       (syringe--popup-raise))))
@@ -890,7 +893,7 @@ frame is on the screen: what the minibuffer shows may need the place."
                                    (ignore (delete-frame frame)))))
                         syringe--thread-frames))
       (cond ((active-minibuffer-window)
-             (mapc #'make-frame-invisible syringe--thread-frames))
+             (mapc #'syringe--frame-hide syringe--thread-frames))
             (windows
              (syringe--number-threads windows)
              (mapc #'syringe--lay-out-threads windows)
