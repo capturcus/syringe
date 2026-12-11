@@ -171,8 +171,19 @@ popup for a while, such as the list of Helm."
                       (with-current-buffer buffer
                         (and (derived-mode-p '(syringe-chat-mode
                                                syringe-summary-mode))
-                             ;; One more for the header line.
-                             (1+ (count-screen-lines nil nil nil window))))))
+                             ;; One more for the header line.  Only
+                             ;; the first lines of the text are
+                             ;; counted, as many as the popup may have:
+                             ;; they tell whether the conversation
+                             ;; fits, and counting all of a long one
+                             ;; after every command takes long.
+                             (1+ (count-screen-lines
+                                  nil
+                                  (save-excursion
+                                    (goto-char (point-min))
+                                    (forward-line most)
+                                    (point))
+                                  nil window))))))
          (height (min (or needed most) most))
          ;; A place is counted in pixels.  In a terminal a character is
          ;; one pixel wide and high.
