@@ -1076,6 +1076,40 @@ whether or not the frame was on the screen."
       (should (= (funcall height)
                  (- (round (* syringe-popup-max-height lines)) 2))))))
 
+(ert-deftest syringe-test-popup-long-conversation ()
+  "Fitting the popup to a long conversation goes through its first lines only.
+The popup is fitted after every command in a conversation.  One
+that has more lines than the popup may have gets the greatest height
+however long it is."
+  (syringe-test-with-repository
+    (syringe-test-start)
+    (let* ((conversation (syringe-test-dot 30))
+           (count (symbol-function 'count-screen-lines))
+           (counted (lambda ()
+                      ;; How much text is gone through to fit the popup.
+                      (let ((size nil))
+                        (cl-letf (((symbol-function 'count-screen-lines)
+                                   (lambda (&optional start end &rest rest)
+                                     (setq size (- (or end (point-max))
+                                                   (or start (point-min))))
+                                     (apply count start end rest))))
+                          (syringe--popup-fit))
+                        size)))
+           (grow (lambda ()
+                   (dotimes (_ 100)
+                     (syringe--say conversation 'robot "A line.")))))
+      (funcall grow)
+      (let ((size (funcall counted))
+            (height (frame-height syringe--popup)))
+        (should (= height
+                   (- (round (* syringe-popup-max-height
+                                (frame-total-lines
+                                 (frame-parent syringe--popup))))
+                      2)))
+        (funcall grow)
+        (should (= (funcall counted) size))
+        (should (= (frame-height syringe--popup) height))))))
+
 ;;;; Dots that follow their lines
 
 (defun syringe-test-edit-main (function)
