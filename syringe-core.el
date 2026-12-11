@@ -351,12 +351,11 @@ directory of their own."
   "Save the Lisp DATA in FILE, whose directory is made if it is not there."
   (let ((new (concat file ".new"))
         (print-length nil)
-        (print-level nil)
-        (indent-tabs-mode nil))
+        (print-level nil))
     (make-directory (file-name-directory file) t)
     ;; Write a new file and put it in place of the old one, so that a
     ;; crash in the middle leaves the old one whole.
-    (syringe--write-text new (pp-to-string data))
+    (syringe--write-text new (prin1-to-string data))
     (rename-file new file t)))
 
 ;;;; Saving
