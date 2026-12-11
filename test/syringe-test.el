@@ -2742,6 +2742,69 @@ its last line, and a long diff has many such lines."
       (syringe--arrange-threads)
       (should (syringe-test-thread-frame "B50")))))
 
+(ert-deftest syringe-test-lines-kept ()
+  "A buffer is split into lines once for as long as its text stays the same."
+  (with-temp-buffer
+    (insert "one\ntwo\n")
+    (let ((lines (syringe--lines)))
+      (should (equal lines ["one" "two" ""]))
+      (should (eq (syringe--lines) lines))
+      ;; The lines are those of the whole buffer.
+      (narrow-to-region 1 4)
+      (should (eq (syringe--lines) lines))
+      (widen)
+      ;; A change that leaves the buffer as long as it was.
+      (goto-char (point-min))
+      (delete-char 3)
+      (insert "ONE")
+      (should (equal (syringe--lines) ["ONE" "two" ""]))
+      ;; Another buffer in between.
+      (with-temp-buffer
+        (insert "other")
+        (should (equal (syringe--lines) ["other"])))
+      (should (equal (syringe--lines) ["ONE" "two" ""])))))
+
+(ert-deftest syringe-test-diff-reads-file-once ()
+  "A file is read once to find the lines of all its threads and dots in the diff.
+The lines are looked for in the file as it is on disk.  A file that
+the diff does not show is not read."
+  (syringe-test-with-pull-request
+    (plist-put syringe-test-pull :threads
+               (append (plist-get syringe-test-pull :threads)
+                       (list (syringe-test-thread
+                              "T5" 1 "*.log"
+                              (list (syringe-test-comment "C6" "bob" "Why?"))
+                              :path ".gitignore"))))
+    (syringe-test-start)
+    (let* ((split (symbol-function 'syringe--lines))
+           (reads (lambda (function)
+                    ;; A file is read into a buffer of its own, which
+                    ;; is then split into lines.
+                    (let ((count 0))
+                      (cl-letf (((symbol-function 'syringe--lines)
+                                 (lambda ()
+                                   (when (string-prefix-p " *temp*"
+                                                          (buffer-name))
+                                     (cl-incf count))
+                                   (funcall split))))
+                        (with-current-buffer syringe--diff-buffer
+                          (funcall function)))
+                      count)))
+           (threads (syringe-test-threads syringe--diff-buffer)))
+      ;; Three threads look for their lines in src/main.rs, and one
+      ;; for its line in a file that the last commit left alone.
+      (should (= (funcall reads #'syringe--put-threads) 1))
+      (should (equal (syringe-test-threads syringe--diff-buffer) threads))
+      ;; So do two dots.
+      (syringe-test-dot 10)
+      (syringe-test-dot 20)
+      (let ((dots (syringe-test-dots syringe--diff-buffer)))
+        (should (= (length dots) 1))
+        (should (= (funcall reads #'syringe--place-diff-dots) 1))
+        (should (equal (syringe-test-dots syringe--diff-buffer) dots)))
+      ;; The file is read again the next time: it may have changed.
+      (should (= (funcall reads #'syringe--put-threads) 1)))))
+
 (ert-deftest syringe-test-thread-typing-two-widths ()
   "Typing in a thread under lines of two windows of different widths.
 What is typed may make the thread higher, so its lines are counted
